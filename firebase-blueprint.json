@@ -1,0 +1,254 @@
+{
+  "entities": {
+    "TripRecord": {
+      "title": "TripRecord",
+      "description": "Calculated ride-hailing trip earning entry with fare, tax, VAT, commission, TDS, and cash settlement breakdown.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "appType": {
+          "type": "string",
+          "enum": ["PATHAO", "INDRIVE", "UBER", "HOMUCH"],
+          "description": "Ride-hailing platform."
+        },
+        "tripRef": {
+          "type": "string",
+          "description": "Optional trip ID or route label (max 120 chars)."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["CASH", "DIGITAL"],
+          "description": "Rider payment method."
+        },
+        "fare": {
+          "type": "number",
+          "description": "Base trip fare in NPR."
+        },
+        "pickupBonus": {
+          "type": "number",
+          "description": "Pickup or surge bonus in NPR."
+        },
+        "insuranceFee": {
+          "type": "number",
+          "description": "Insurance or booking fee in NPR."
+        },
+        "commissionPct": {
+          "type": "number",
+          "description": "Platform service commission percentage."
+        },
+        "serviceVatPct": {
+          "type": "number",
+          "description": "VAT percentage applied on the service fee."
+        },
+        "govtTaxPct": {
+          "type": "number",
+          "description": "Government tax / Fare VAT percentage."
+        },
+        "tdsPct": {
+          "type": "number",
+          "description": "Government TDS percentage."
+        },
+        "fareVatInclusive": {
+          "type": "boolean",
+          "description": "True when govtTaxPct is included inside the fare (e.g., inDrive Fare VAT)."
+        },
+        "customerPays": {
+          "type": "number",
+          "description": "Total amount payable by the rider in NPR."
+        },
+        "serviceFee": {
+          "type": "number",
+          "description": "Calculated platform service commission in NPR."
+        },
+        "serviceVat": {
+          "type": "number",
+          "description": "Calculated VAT on platform service fee in NPR."
+        },
+        "govtTax": {
+          "type": "number",
+          "description": "Calculated government tax / fare VAT in NPR."
+        },
+        "tds": {
+          "type": "number",
+          "description": "Calculated TDS deduction in NPR."
+        },
+        "totalDeductions": {
+          "type": "number",
+          "description": "Total fees and taxes deducted from driver earnings in NPR."
+        },
+        "netEarning": {
+          "type": "number",
+          "description": "Driver net trip income in NPR."
+        },
+        "dueToApp": {
+          "type": "number",
+          "description": "Amount owed to the platform on cash collection in NPR."
+        },
+        "occurredAtMillis": {
+          "type": "integer",
+          "description": "Trip timestamp in epoch milliseconds for period filtering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp; client must write FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp; client must write FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "appType",
+        "paymentMethod",
+        "fare",
+        "pickupBonus",
+        "insuranceFee",
+        "commissionPct",
+        "serviceVatPct",
+        "govtTaxPct",
+        "tdsPct",
+        "fareVatInclusive",
+        "customerPays",
+        "serviceFee",
+        "serviceVat",
+        "govtTax",
+        "tds",
+        "totalDeductions",
+        "netEarning",
+        "dueToApp",
+        "occurredAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Driver operating expense entry (fuel, servicing, repair, data, parking, food, washing, other).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["FUEL", "SERVICE", "REPAIR", "DATA", "PARKING", "FOOD", "WASH", "OTHER"],
+          "description": "Expense category."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Expense amount in NPR (> 0)."
+        },
+        "appType": {
+          "type": "string",
+          "enum": ["ALL", "PATHAO", "INDRIVE", "UBER", "HOMUCH"],
+          "description": "Optional linked ride-hailing platform or ALL."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note (max 200 chars)."
+        },
+        "occurredAtMillis": {
+          "type": "integer",
+          "description": "Expense timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp; client must write FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp; client must write FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "category",
+        "amount",
+        "appType",
+        "occurredAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppRateSettings": {
+      "title": "AppRateSettings",
+      "description": "Per-user customizable commission, tax, VAT, TDS, and insurance presets for each ride-hailing app.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "nepaliHints": {
+          "type": "boolean",
+          "description": "Show Nepali label hints on Pathao receipts."
+        },
+        "pathao": {
+          "type": "object",
+          "description": "Pathao default rate preset map."
+        },
+        "indrive": {
+          "type": "object",
+          "description": "inDrive default rate preset map."
+        },
+        "uber": {
+          "type": "object",
+          "description": "Uber default rate preset map."
+        },
+        "homuch": {
+          "type": "object",
+          "description": "HoMuch default rate preset map."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp; client must write FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp; client must write FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "nepaliHints",
+        "pathao",
+        "indrive",
+        "uber",
+        "homuch",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/trips/{tripId}": {
+      "schema": {
+        "$ref": "#/entities/TripRecord"
+      },
+      "description": "Per-user saved ride earnings entries."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/ExpenseRecord"
+      },
+      "description": "Per-user driver expense entries."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/AppRateSettings"
+      },
+      "description": "Per-user customizable platform rate settings (document id: rates)."
+    }
+  }
+}

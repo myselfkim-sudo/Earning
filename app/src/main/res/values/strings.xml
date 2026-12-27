@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">RideLedger</string>
+    <string name="nav_calculator">Calc</string>
+    <string name="nav_expenses">Expenses</string>
+    <string name="nav_ledger">Ledger</string>
+    <string name="nav_rates">Rates</string>
+    <string name="sign_in_title">Track Every Rupee\nAcross Every Ride</string>
+    <string name="sign_in_subtitle">Instant Pathao, inDrive, Uber &amp; HoMuch earnings, tax, VAT, TDS breakdowns, and expense tracking synced to your Google account.</string>
+    <string name="sign_in_google_button">Sign in with Google</string>
+    <string name="sign_out_button">Sign out</string>
+    <string name="currency_npr">NPR</string>
+    <string name="currency_rs">रू</string>
+    <string name="cd_app_logo">RideLedger logo</string>
+    <string name="cd_auth_hero">Ride-hailing driver earnings dashboard illustration</string>
+    <string name="cd_delete_item">Delete entry</string>
+    <string name="cd_edit_item">Edit entry</string>
+    <string name="cd_close_dialog">Close</string>
+    <string name="cd_receipt_icon">Receipt breakdown</string>
+</resources>

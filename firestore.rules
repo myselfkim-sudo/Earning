@@ -1,0 +1,219 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonNegativeNumber(val, maxVal) {
+      return val is number && val >= 0 && val <= maxVal;
+    }
+
+    function isValidRatePct(val) {
+      return val is number && val >= 0 && val <= 100;
+    }
+
+    function isValidAppType(val) {
+      return val in ['PATHAO', 'INDRIVE', 'UBER', 'HOMUCH'];
+    }
+
+    function isValidExpenseAppType(val) {
+      return val in ['ALL', 'PATHAO', 'INDRIVE', 'UBER', 'HOMUCH'];
+    }
+
+    function isValidPaymentMethod(val) {
+      return val in ['CASH', 'DIGITAL'];
+    }
+
+    function isValidExpenseCategory(val) {
+      return val in ['FUEL', 'SERVICE', 'REPAIR', 'DATA', 'PARKING', 'FOOD', 'WASH', 'OTHER'];
+    }
+
+    function isValidRatePreset(preset) {
+      return preset is map &&
+             preset.keys().hasAll([
+               'commissionPct',
+               'serviceVatPct',
+               'govtTaxPct',
+               'tdsPct',
+               'insuranceFee',
+               'fareVatInclusive'
+             ]) &&
+             preset.keys().hasOnly([
+               'commissionPct',
+               'serviceVatPct',
+               'govtTaxPct',
+               'tdsPct',
+               'insuranceFee',
+               'fareVatInclusive'
+             ]) &&
+             isValidRatePct(preset.commissionPct) &&
+             isValidRatePct(preset.serviceVatPct) &&
+             isValidRatePct(preset.govtTaxPct) &&
+             isValidRatePct(preset.tdsPct) &&
+             isNonNegativeNumber(preset.insuranceFee, 100000) &&
+             preset.fareVatInclusive is bool;
+    }
+
+    function isValidTrip(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             isValidAppType(data.appType) &&
+             (!('tripRef' in data) || (data.tripRef is string && data.tripRef.size() <= 120)) &&
+             isValidPaymentMethod(data.paymentMethod) &&
+             isNonNegativeNumber(data.fare, 1000000) &&
+             isNonNegativeNumber(data.pickupBonus, 1000000) &&
+             isNonNegativeNumber(data.insuranceFee, 100000) &&
+             isValidRatePct(data.commissionPct) &&
+             isValidRatePct(data.serviceVatPct) &&
+             isValidRatePct(data.govtTaxPct) &&
+             isValidRatePct(data.tdsPct) &&
+             data.fareVatInclusive is bool &&
+             isNonNegativeNumber(data.customerPays, 2500000) &&
+             isNonNegativeNumber(data.serviceFee, 1000000) &&
+             isNonNegativeNumber(data.serviceVat, 500000) &&
+             isNonNegativeNumber(data.govtTax, 1000000) &&
+             isNonNegativeNumber(data.tds, 500000) &&
+             isNonNegativeNumber(data.totalDeductions, 2500000) &&
+             data.netEarning is number && data.netEarning >= -1000000 && data.netEarning <= 2500000 &&
+             isNonNegativeNumber(data.dueToApp, 2500000) &&
+             data.occurredAtMillis is int && data.occurredAtMillis >= 946684800000 && data.occurredAtMillis <= 4102444800000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExpense(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             isValidExpenseCategory(data.category) &&
+             data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+             isValidExpenseAppType(data.appType) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             data.occurredAtMillis is int && data.occurredAtMillis >= 946684800000 && data.occurredAtMillis <= 4102444800000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRateSettings(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.nepaliHints is bool &&
+             isValidRatePreset(data.pathao) &&
+             isValidRatePreset(data.indrive) &&
+             isValidRatePreset(data.uber) &&
+             isValidRatePreset(data.homuch) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/trips/{tripId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(tripId);
+      allow create: if isOwner(userId) &&
+                       isValidId(tripId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'appType', 'paymentMethod', 'fare', 'pickupBonus',
+                         'insuranceFee', 'commissionPct', 'serviceVatPct', 'govtTaxPct',
+                         'tdsPct', 'fareVatInclusive', 'customerPays', 'serviceFee',
+                         'serviceVat', 'govtTax', 'tds', 'totalDeductions', 'netEarning',
+                         'dueToApp', 'occurredAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'appType', 'tripRef', 'paymentMethod', 'fare', 'pickupBonus',
+                         'insuranceFee', 'commissionPct', 'serviceVatPct', 'govtTaxPct',
+                         'tdsPct', 'fareVatInclusive', 'customerPays', 'serviceFee',
+                         'serviceVat', 'govtTax', 'tds', 'totalDeductions', 'netEarning',
+                         'dueToApp', 'occurredAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTrip(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(tripId) &&
+                       isValidTrip(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'appType', 'tripRef', 'paymentMethod', 'fare', 'pickupBonus',
+                         'insuranceFee', 'commissionPct', 'serviceVatPct', 'govtTaxPct',
+                         'tdsPct', 'fareVatInclusive', 'customerPays', 'serviceFee',
+                         'serviceVat', 'govtTax', 'tds', 'totalDeductions', 'netEarning',
+                         'dueToApp', 'occurredAtMillis', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(tripId);
+    }
+
+    match /users/{userId}/expenses/{expenseId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(expenseId);
+      allow create: if isOwner(userId) &&
+                       isValidId(expenseId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'category', 'amount', 'appType',
+                         'occurredAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'category', 'amount', 'appType', 'note',
+                         'occurredAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidExpense(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(expenseId) &&
+                       isValidExpense(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'category', 'amount', 'appType', 'note', 'occurredAtMillis', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(expenseId);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && settingId == 'rates';
+      allow create: if isOwner(userId) &&
+                       settingId == 'rates' &&
+                       incoming().keys().hasAll([
+                         'userId', 'nepaliHints', 'pathao', 'indrive', 'uber', 'homuch',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'nepaliHints', 'pathao', 'indrive', 'uber', 'homuch',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRateSettings(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       settingId == 'rates' &&
+                       isValidRateSettings(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'nepaliHints', 'pathao', 'indrive', 'uber', 'homuch', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && settingId == 'rates';
+    }
+  }
+}
