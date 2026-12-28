@@ -17,7 +17,7 @@ enum class AppType(val displayName: String, val shortCode: String) {
     PATHAO("Pathao", "PT"),
     INDRIVE("inDrive", "iD"),
     UBER("Uber", "UB"),
-    HOMUCH("HoMuch", "HM");
+    HOMUCH("HowMuch", "HM");
 
     companion object {
         fun fromRaw(raw: String): AppType =
@@ -30,7 +30,7 @@ enum class ExpenseAppScope(val displayName: String) {
     PATHAO("Pathao"),
     INDRIVE("inDrive"),
     UBER("Uber"),
-    HOMUCH("HoMuch");
+    HOMUCH("HowMuch");
 
     companion object {
         fun fromRaw(raw: String): ExpenseAppScope =
@@ -77,6 +77,34 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+enum class CloudBackupPhase {
+    SYNCING,
+    SYNCED,
+    PENDING,
+    ERROR
+}
+
+data class SyncSnapshot<T>(
+    val items: List<T>,
+    val hasPendingWrites: Boolean,
+    val isFromCache: Boolean
+)
+
+data class BackupSummary(
+    val tripCount: Int,
+    val expenseCount: Int,
+    val backedUpAtMillis: Long
+)
+
+data class BackupUiState(
+    val phase: CloudBackupPhase = CloudBackupPhase.SYNCING,
+    val isManualBackingUp: Boolean = false,
+    val lastSyncedMillis: Long? = null,
+    val tripCount: Int = 0,
+    val expenseCount: Int = 0,
+    val errorMessage: String? = null
+)
+
 @Keep
 @IgnoreExtraProperties
 data class RatePreset(
@@ -98,8 +126,9 @@ data class RatePreset(
 
     companion object {
         fun defaultFor(appType: AppType): RatePreset = when (appType) {
-            // Verified directly against user's Pathao receipt screenshot:
-            // Fare 337.61 + Insurance 2.00 + Bonus 68.26 = 407.87; Govt Tax 5% = 20.39; Total = 428.26
+            // Pathao (reverse from Passenger Paid):
+            // Passenger Paid 428.26 -> Subtotal = 428.26 / 1.05 = 407.87; Govt Tax 5% = 20.39
+            // With Insurance 2.00 & optional Bonus 68.26 -> Fare = 337.61
             // Commission 0%, TDS 1% of 407.87 = 4.08; Net Earning = 401.79; Due to Pathao = 26.47
             AppType.PATHAO -> RatePreset(
                 commissionPct = 0.0,
@@ -109,7 +138,7 @@ data class RatePreset(
                 insuranceFee = 2.0,
                 fareVatInclusive = false
             )
-            // Verified directly against user's inDrive receipt screenshot:
+            // inDrive (forward from Cash Fare):
             // Fare 556.00; Service 7.96% = 44.26; VAT 13% of 44.26 = 5.75;
             // Fare VAT 5% inclusive (556 * 5 / 105) = 26.48; TDS 1% = 5.56;
             // Total paid = 82.05; My income = 473.95
@@ -121,19 +150,21 @@ data class RatePreset(
                 insuranceFee = 0.0,
                 fareVatInclusive = true
             )
+            // Uber: 100% of entered amount goes to driver earnings (0% fees/tax by default)
             AppType.UBER -> RatePreset(
-                commissionPct = 20.0,
-                serviceVatPct = 13.0,
-                govtTaxPct = 5.0,
-                tdsPct = 1.0,
-                insuranceFee = 0.0,
-                fareVatInclusive = true
-            )
-            AppType.HOMUCH -> RatePreset(
-                commissionPct = 10.0,
+                commissionPct = 0.0,
                 serviceVatPct = 0.0,
-                govtTaxPct = 5.0,
-                tdsPct = 1.0,
+                govtTaxPct = 0.0,
+                tdsPct = 0.0,
+                insuranceFee = 0.0,
+                fareVatInclusive = false
+            )
+            // HowMuch: 100% of entered amount goes to driver earnings (0% fees/tax by default)
+            AppType.HOMUCH -> RatePreset(
+                commissionPct = 0.0,
+                serviceVatPct = 0.0,
+                govtTaxPct = 0.0,
+                tdsPct = 0.0,
                 insuranceFee = 0.0,
                 fareVatInclusive = false
             )
@@ -166,6 +197,80 @@ object EarningsCalculator {
             .toDouble()
     }
 
+    /**
+     * Reverse calculation for Pathao (and any tax-exclusive app when entering Passenger Paid).
+     * Given the exact amount the passenger paid, backs out Govt Tax, subtotal, fare, TDS,
+     * net driver earning, and amount due back to the app.
+     */
+    fun calculateFromPassengerPaid(
+        appType: AppType,
+        passengerPaidRaw: Double,
+        pickupBonusRaw: Double,
+        insuranceFeeRaw: Double,
+        preset: RatePreset
+    ): TripCalculation {
+        val customerPays = round2(passengerPaidRaw.coerceIn(0.0, 2_500_000.0))
+        val bonus = round2(pickupBonusRaw.coerceIn(0.0, 1_000_000.0))
+        val insurance = round2(insuranceFeeRaw.coerceIn(0.0, 100_000.0))
+        val commPct = preset.commissionPct.coerceIn(0.0, 100.0)
+        val serviceVatPct = preset.serviceVatPct.coerceIn(0.0, 100.0)
+        val govtTaxPct = preset.govtTaxPct.coerceIn(0.0, 100.0)
+        val tdsPct = preset.tdsPct.coerceIn(0.0, 100.0)
+
+        if (customerPays <= 0.0 && bonus <= 0.0) {
+            return TripCalculation(
+                appType = appType,
+                fare = 0.0,
+                pickupBonus = 0.0,
+                insuranceFee = insurance,
+                preset = preset.copy(insuranceFee = insurance),
+                subtotal = 0.0,
+                govtTax = 0.0,
+                customerPays = 0.0,
+                serviceFee = 0.0,
+                serviceVat = 0.0,
+                tds = 0.0,
+                totalDeductions = 0.0,
+                netEarning = 0.0,
+                dueToApp = 0.0
+            )
+        }
+
+        val effectiveInsurance = if (customerPays > 0.0) insurance.coerceAtMost(customerPays) else 0.0
+        val subtotal = if (govtTaxPct > 0.0) {
+            round2(customerPays / (1.0 + govtTaxPct / 100.0))
+        } else {
+            customerPays
+        }
+        val govtTax = round2((customerPays - subtotal).coerceAtLeast(0.0))
+        val driverBasePool = round2((subtotal - effectiveInsurance).coerceAtLeast(0.0))
+        val effectiveBonus = bonus.coerceAtMost(driverBasePool)
+        val fare = round2((driverBasePool - effectiveBonus).coerceAtLeast(0.0))
+        val serviceFee = round2(driverBasePool * commPct / 100.0)
+        val serviceVat = round2(serviceFee * serviceVatPct / 100.0)
+        val tds = round2(subtotal * tdsPct / 100.0)
+        val totalDeductions = round2(serviceFee + serviceVat + tds)
+        val netEarning = round2(driverBasePool - totalDeductions)
+        val dueToApp = round2((customerPays - netEarning).coerceAtLeast(0.0))
+
+        return TripCalculation(
+            appType = appType,
+            fare = fare,
+            pickupBonus = effectiveBonus,
+            insuranceFee = effectiveInsurance,
+            preset = preset.copy(insuranceFee = insurance),
+            subtotal = subtotal,
+            govtTax = govtTax,
+            customerPays = customerPays,
+            serviceFee = serviceFee,
+            serviceVat = serviceVat,
+            tds = tds,
+            totalDeductions = totalDeductions,
+            netEarning = netEarning,
+            dueToApp = dueToApp
+        )
+    }
+
     fun calculate(
         appType: AppType,
         fareRaw: Double,
@@ -182,7 +287,7 @@ object EarningsCalculator {
         val tdsPct = preset.tdsPct.coerceIn(0.0, 100.0)
 
         return if (preset.fareVatInclusive) {
-            // inDrive / Uber inclusive fare VAT style
+            // inDrive inclusive fare VAT style
             val subtotal = round2(fare + bonus + insurance)
             val customerPays = subtotal
             val serviceFee = round2(fare * commPct / 100.0)
@@ -214,7 +319,7 @@ object EarningsCalculator {
                 dueToApp = dueToApp
             )
         } else {
-            // Pathao / HoMuch exclusive tax style
+            // Exclusive tax style (or 0%-fee direct 100% earnings for Uber / HowMuch)
             val subtotal = round2(fare + insurance + bonus)
             val govtTax = round2(subtotal * govtTaxPct / 100.0)
             val customerPays = round2(subtotal + govtTax)
@@ -245,11 +350,11 @@ object EarningsCalculator {
     }
 
     fun sampleFor(appType: AppType): Triple<Double, Double, Double> = when (appType) {
-        // Triple(fare, pickupBonus, insuranceFee)
-        AppType.PATHAO -> Triple(337.61, 68.26, 2.00)
+        // For Pathao, first value is Passenger Paid (428.26) matching the screenshot!
+        AppType.PATHAO -> Triple(428.26, 68.26, 2.00)
         AppType.INDRIVE -> Triple(556.00, 0.00, 0.00)
         AppType.UBER -> Triple(650.00, 0.00, 0.00)
-        AppType.HOMUCH -> Triple(300.00, 40.00, 0.00)
+        AppType.HOMUCH -> Triple(340.00, 0.00, 0.00)
     }
 }
 

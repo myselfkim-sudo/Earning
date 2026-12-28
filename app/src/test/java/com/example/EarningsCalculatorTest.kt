@@ -9,19 +9,39 @@ import org.junit.Test
 class EarningsCalculatorTest {
 
     @Test
-    fun pathaoReceiptMatchesScreenshotExactly() {
-        val calc = EarningsCalculator.calculate(
+    fun pathaoReverseFromPassengerPaidWithBonusMatchesScreenshot() {
+        val calc = EarningsCalculator.calculateFromPassengerPaid(
             appType = AppType.PATHAO,
-            fareRaw = 337.61,
+            passengerPaidRaw = 428.26,
             pickupBonusRaw = 68.26,
             insuranceFeeRaw = 2.00,
             preset = RatePreset.defaultFor(AppType.PATHAO)
         )
 
+        assertEquals(428.26, calc.customerPays, 0.001)
         assertEquals(407.87, calc.subtotal, 0.001)
         assertEquals(20.39, calc.govtTax, 0.001)
-        assertEquals(428.26, calc.customerPays, 0.001)
+        assertEquals(337.61, calc.fare, 0.001)
+        assertEquals(68.26, calc.pickupBonus, 0.001)
         assertEquals(0.00, calc.serviceFee, 0.001)
+        assertEquals(4.08, calc.tds, 0.001)
+        assertEquals(401.79, calc.netEarning, 0.001)
+        assertEquals(26.47, calc.dueToApp, 0.001)
+    }
+
+    @Test
+    fun pathaoReverseFromPassengerPaidWithoutBonusGivesExactSameEarning() {
+        val calc = EarningsCalculator.calculateFromPassengerPaid(
+            appType = AppType.PATHAO,
+            passengerPaidRaw = 428.26,
+            pickupBonusRaw = 0.00,
+            insuranceFeeRaw = 2.00,
+            preset = RatePreset.defaultFor(AppType.PATHAO)
+        )
+
+        assertEquals(428.26, calc.customerPays, 0.001)
+        assertEquals(407.87, calc.subtotal, 0.001)
+        assertEquals(20.39, calc.govtTax, 0.001)
         assertEquals(4.08, calc.tds, 0.001)
         assertEquals(401.79, calc.netEarning, 0.001)
         assertEquals(26.47, calc.dueToApp, 0.001)
@@ -48,7 +68,7 @@ class EarningsCalculatorTest {
     }
 
     @Test
-    fun uberInclusiveVatCalculationIsConsistent() {
+    fun uberIsAllEarnedByDefault() {
         val calc = EarningsCalculator.calculate(
             appType = AppType.UBER,
             fareRaw = 650.00,
@@ -57,31 +77,25 @@ class EarningsCalculatorTest {
             preset = RatePreset.defaultFor(AppType.UBER)
         )
 
-        assertEquals(130.00, calc.serviceFee, 0.001)
-        assertEquals(16.90, calc.serviceVat, 0.001)
-        assertEquals(30.95, calc.govtTax, 0.001)
-        assertEquals(6.50, calc.tds, 0.001)
-        assertEquals(184.35, calc.totalDeductions, 0.001)
-        assertEquals(465.65, calc.netEarning, 0.001)
+        assertEquals(650.00, calc.customerPays, 0.001)
+        assertEquals(0.00, calc.totalDeductions, 0.001)
+        assertEquals(650.00, calc.netEarning, 0.001)
+        assertEquals(0.00, calc.dueToApp, 0.001)
     }
 
     @Test
-    fun homuchExclusiveTaxCalculationIsConsistent() {
+    fun howMuchIsAllEarnedByDefault() {
         val calc = EarningsCalculator.calculate(
             appType = AppType.HOMUCH,
-            fareRaw = 300.00,
-            pickupBonusRaw = 40.00,
+            fareRaw = 340.00,
+            pickupBonusRaw = 0.00,
             insuranceFeeRaw = 0.00,
             preset = RatePreset.defaultFor(AppType.HOMUCH)
         )
 
-        assertEquals(340.00, calc.subtotal, 0.001)
-        assertEquals(17.00, calc.govtTax, 0.001)
-        assertEquals(357.00, calc.customerPays, 0.001)
-        assertEquals(34.00, calc.serviceFee, 0.001)
-        assertEquals(3.40, calc.tds, 0.001)
-        assertEquals(37.40, calc.totalDeductions, 0.001)
-        assertEquals(302.60, calc.netEarning, 0.001)
-        assertEquals(54.40, calc.dueToApp, 0.001)
+        assertEquals(340.00, calc.customerPays, 0.001)
+        assertEquals(0.00, calc.totalDeductions, 0.001)
+        assertEquals(340.00, calc.netEarning, 0.001)
+        assertEquals(0.00, calc.dueToApp, 0.001)
     }
 }

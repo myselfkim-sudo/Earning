@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,24 +15,31 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Tune
@@ -42,6 +50,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,17 +63,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.AppType
 import com.example.model.FormatUtils
 import com.example.model.PaymentMethod
@@ -77,18 +91,24 @@ import com.example.ui.components.appAccentColors
 import com.example.ui.theme.LocalRideLedgerExtras
 import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.CalculatorState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CalculatorScreen(
     state: CalculatorState,
     calculation: TripCalculation,
     nepaliHints: Boolean,
+    isDarkTheme: Boolean,
+    onQuickToggleTheme: () -> Unit,
     onSelectApp: (AppType) -> Unit,
     onFareChange: (String) -> Unit,
     onBonusChange: (String) -> Unit,
     onInsuranceChange: (String) -> Unit,
     onTripRefChange: (String) -> Unit,
     onPaymentMethodChange: (PaymentMethod) -> Unit,
+    onToggleInputMode: (Boolean) -> Unit,
     onToggleRateEditor: () -> Unit,
     onUpdatePreset: ((RatePreset) -> RatePreset) -> Unit,
     onClearOverride: () -> Unit,
@@ -99,41 +119,91 @@ fun CalculatorScreen(
 ) {
     val extras = LocalRideLedgerExtras.current
     val (accentFg, accentBg) = appAccentColors(state.selectedApp)
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
+    val fareRequester = remember { BringIntoViewRequester() }
+    val bonusRequester = remember { BringIntoViewRequester() }
+    val refRequester = remember { BringIntoViewRequester() }
+
+    val isAllEarnedPreset = calculation.preset.commissionPct == 0.0 &&
+        calculation.preset.serviceVatPct == 0.0 &&
+        calculation.preset.govtTaxPct == 0.0 &&
+        calculation.preset.tdsPct == 0.0 &&
+        calculation.preset.insuranceFee == 0.0 &&
+        calculation.pickupBonus == 0.0 &&
+        calculation.insuranceFee == 0.0
+
+    val isPathaoReverse = state.selectedApp == AppType.PATHAO && state.usePassengerPaidInput
 
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = if (isImeVisible) 6.dp else 12.dp,
+                bottom = if (isImeVisible) 24.dp else 16.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (isImeVisible) 10.dp else 14.dp)
         ) {
-            // Header row
+            // Item 0: Header row (compact when keyboard is open)
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Earning Calculator",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "Enter fare to preview exact take-home pay",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                AnimatedVisibility(visible = !isImeVisible) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Earning Calculator",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = when (state.selectedApp) {
+                                    AppType.PATHAO -> "Enter passenger paid amount for exact earning"
+                                    AppType.INDRIVE -> "Enter cash fare received for exact earning"
+                                    else -> "Enter amount — 100% counted as your earning"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(14.dp)
+                            )
+                        ) {
+                            IconButton(
+                                onClick = onQuickToggleTheme,
+                                modifier = Modifier.testTag("quick_theme_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                    contentDescription = stringResource(R.string.cd_toggle_theme),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // 4-App Selector Row: Pathao, inDrive, Uber, HoMuch
+            // Item 1: 4-App Selector Row: Pathao, inDrive, Uber, HowMuch
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -181,12 +251,12 @@ fun CalculatorScreen(
                 }
             }
 
-            // Live Hero Net Earning Card
+            // Item 2: Live Hero Net Earning Card (scales compactly while typing!)
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(if (isImeVisible) 18.dp else 24.dp))
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(
@@ -195,81 +265,130 @@ fun CalculatorScreen(
                                 )
                             )
                         )
-                        .padding(20.dp)
+                        .padding(
+                            horizontal = if (isImeVisible) 16.dp else 20.dp,
+                            vertical = if (isImeVisible) 12.dp else 20.dp
+                        )
                 ) {
-                    Column {
+                    if (isImeVisible) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (state.selectedApp == AppType.PATHAO && nepaliHints) {
-                                    "My Earning · ट्रिपको कमाई"
-                                } else {
-                                    "My Income · ${state.selectedApp.displayName}"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
-                            Surface(
-                                color = Color.White.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
+                            Column {
                                 Text(
-                                    text = state.paymentMethod.displayName,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    text = "My Earning · ${state.selectedApp.displayName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                                Text(
+                                    text = if (state.selectedApp == AppType.PATHAO && nepaliHints) {
+                                        FormatUtils.formatRs(calculation.netEarning)
+                                    } else {
+                                        FormatUtils.formatNpr(calculation.netEarning)
+                                    },
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    modifier = Modifier.testTag("hero_net_earning")
                                 )
                             }
+                            if (calculation.dueToApp > 0.0) {
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Due ${FormatUtils.formatAmount(calculation.dueToApp)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color(0xFFFDE68A),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
                         }
+                    } else {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (state.selectedApp == AppType.PATHAO && nepaliHints) {
+                                        "My Earning · ट्रिपको कमाई"
+                                    } else {
+                                        "My Income · ${state.selectedApp.displayName}"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = if (isAllEarnedPreset) "100% Earned" else state.paymentMethod.displayName,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
-                        Text(
-                            text = if (state.selectedApp == AppType.PATHAO && nepaliHints) {
-                                FormatUtils.formatRs(calculation.netEarning)
-                            } else {
-                                FormatUtils.formatNpr(calculation.netEarning)
-                            },
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontSize = 36.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = Color.White,
-                            modifier = Modifier.testTag("hero_net_earning")
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            HeroMetric(
-                                label = "Customer Pays",
-                                value = FormatUtils.formatNpr(calculation.customerPays)
+                            Text(
+                                text = if (state.selectedApp == AppType.PATHAO && nepaliHints) {
+                                    FormatUtils.formatRs(calculation.netEarning)
+                                } else {
+                                    FormatUtils.formatNpr(calculation.netEarning)
+                                },
+                                style = MaterialTheme.typography.displaySmall.copy(
+                                    fontSize = 36.sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = Color.White,
+                                modifier = Modifier.testTag("hero_net_earning")
                             )
-                            HeroMetric(
-                                label = "Total Fees/Tax",
-                                value = FormatUtils.formatNpr(calculation.totalDeductions)
-                            )
-                            HeroMetric(
-                                label = "Due to App",
-                                value = FormatUtils.formatNpr(calculation.dueToApp),
-                                valueColor = Color(0xFFFDE68A)
-                            )
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                HeroMetric(
+                                    label = "Customer Pays",
+                                    value = FormatUtils.formatNpr(calculation.customerPays)
+                                )
+                                HeroMetric(
+                                    label = "Total Fees/Tax",
+                                    value = FormatUtils.formatNpr(calculation.totalDeductions)
+                                )
+                                HeroMetric(
+                                    label = "Due to App",
+                                    value = FormatUtils.formatNpr(calculation.dueToApp),
+                                    valueColor = Color(0xFFFDE68A)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Inputs Card
+            // Item 3: Inputs Card
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -320,23 +439,99 @@ fun CalculatorScreen(
                             }
                         }
 
-                        // Primary Fare input
+                        // Pathao input mode toggle: Passenger Paid (default) vs Trip Fare
+                        if (state.selectedApp == AppType.PATHAO) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = state.usePassengerPaidInput,
+                                    onClick = { onToggleInputMode(true) },
+                                    label = { Text("Passenger Paid") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accentBg,
+                                        selectedLabelColor = accentFg
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("pathao_mode_passenger_paid")
+                                )
+                                FilterChip(
+                                    selected = !state.usePassengerPaidInput,
+                                    onClick = { onToggleInputMode(false) },
+                                    label = { Text("Trip Fare") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accentBg,
+                                        selectedLabelColor = accentFg
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("pathao_mode_trip_fare")
+                                )
+                            }
+                        }
+
+                        // Uber & HowMuch 100% earned callout
+                        if (isAllEarnedPreset && (state.selectedApp == AppType.UBER || state.selectedApp == AppType.HOMUCH)) {
+                            Surface(
+                                color = extras.positiveBg,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = extras.positiveFg,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "All amount entered on ${state.selectedApp.displayName} counts as your earning.",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = extras.positiveFg
+                                    )
+                                }
+                            }
+                        }
+
+                        // Primary Fare / Passenger Paid input
                         OutlinedTextField(
                             value = state.fareInput,
                             onValueChange = onFareChange,
                             label = {
                                 Text(
-                                    when (state.selectedApp) {
-                                        AppType.PATHAO -> if (nepaliHints) "Trip Fare (यात्रा भाडा)" else "Trip Fare"
-                                        AppType.INDRIVE -> "Fare Received (Cash)"
-                                        AppType.UBER -> "Trip Fare"
-                                        AppType.HOMUCH -> "Trip Fare"
+                                    when {
+                                        isPathaoReverse -> if (nepaliHints) {
+                                            "Passenger Paid (कस्टमरले तिरेको)"
+                                        } else {
+                                            "Passenger Paid"
+                                        }
+                                        state.selectedApp == AppType.PATHAO -> if (nepaliHints) {
+                                            "Trip Fare (यात्रा भाडा)"
+                                        } else {
+                                            "Trip Fare"
+                                        }
+                                        state.selectedApp == AppType.INDRIVE -> "Fare Received (Cash)"
+                                        else -> "Amount Earned"
                                     }
                                 )
                             },
+                            supportingText = if (isPathaoReverse) {
+                                {
+                                    Text(
+                                        text = "Auto-removes ${FormatUtils.formatPct(calculation.preset.govtTaxPct)} Govt Tax, insurance & ${FormatUtils.formatPct(calculation.preset.tdsPct)} TDS",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            } else null,
                             prefix = {
                                 Text(
-                                    "NPR ",
+                                    if (state.selectedApp == AppType.PATHAO && nepaliHints) "रू " else "NPR ",
                                     style = MaterialTheme.typography.bodyLarge.copy(
                                         fontFamily = MonoFontFamily,
                                         fontWeight = FontWeight.SemiBold
@@ -357,10 +552,19 @@ fun CalculatorScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .bringIntoViewRequester(fareRequester)
+                                .onFocusEvent { focus ->
+                                    if (focus.isFocused) {
+                                        scope.launch {
+                                            delay(120)
+                                            fareRequester.bringIntoView()
+                                        }
+                                    }
+                                }
                                 .testTag("fare_input")
                         )
 
-                        // Bonus & Insurance row
+                        // Bonus & Insurance row (always optional)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -373,7 +577,7 @@ fun CalculatorScreen(
                                         if (state.selectedApp == AppType.PATHAO && nepaliHints) {
                                             "Bonus (पिकअप)"
                                         } else {
-                                            "Pickup Bonus"
+                                            "Bonus (optional)"
                                         }
                                     )
                                 },
@@ -387,6 +591,15 @@ fun CalculatorScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .bringIntoViewRequester(bonusRequester)
+                                    .onFocusEvent { focus ->
+                                        if (focus.isFocused) {
+                                            scope.launch {
+                                                delay(120)
+                                                bonusRequester.bringIntoView()
+                                            }
+                                        }
+                                    }
                                     .testTag("bonus_input")
                             )
                             OutlinedTextField(
@@ -411,6 +624,14 @@ fun CalculatorScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .onFocusEvent { focus ->
+                                        if (focus.isFocused) {
+                                            scope.launch {
+                                                delay(120)
+                                                bonusRequester.bringIntoView()
+                                            }
+                                        }
+                                    }
                                     .testTag("insurance_input")
                             )
                         }
@@ -452,6 +673,15 @@ fun CalculatorScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .bringIntoViewRequester(refRequester)
+                                .onFocusEvent { focus ->
+                                    if (focus.isFocused) {
+                                        scope.launch {
+                                            delay(120)
+                                            refRequester.bringIntoView()
+                                        }
+                                    }
+                                }
                                 .testTag("trip_ref_input")
                         )
 
@@ -516,7 +746,7 @@ fun CalculatorScreen(
                 }
             }
 
-            // Authentic Receipt Breakdown Card (mirrors user's Pathao & inDrive screenshots!)
+            // Item 4: Authentic Receipt Breakdown Card
             item {
                 ReceiptBreakdownCard(
                     calc = calculation,
@@ -532,7 +762,7 @@ fun CalculatorScreen(
                 )
             }
 
-            // Save Trip Button
+            // Item 5: Save Trip Button
             item {
                 Button(
                     onClick = onSaveTrip,
@@ -686,7 +916,7 @@ private fun InlineRateEditor(
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
                 Text(
-                    text = if (preset.fareVatInclusive) "inDrive style (5/105 of fare)" else "Pathao style (+5% on subtotal)",
+                    text = if (preset.fareVatInclusive) "inDrive style (5/105 of fare)" else "Pathao style (5% Govt Tax)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -749,7 +979,7 @@ fun ReceiptBreakdownCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.ReceiptLong,
+                            imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                             contentDescription = "Receipt breakdown",
                             tint = accentFg,
                             modifier = Modifier.size(18.dp)
@@ -775,7 +1005,11 @@ fun ReceiptBreakdownCard(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = if (calc.preset.fareVatInclusive) "VAT Incl." else "Tax Excl.",
+                        text = when {
+                            calc.totalDeductions == 0.0 && calc.dueToApp == 0.0 -> "100% Net"
+                            calc.preset.fareVatInclusive -> "VAT Incl."
+                            else -> "Tax Excl."
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = accentFg,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -814,7 +1048,7 @@ fun ReceiptBreakdownCard(
                     valueColor = positiveFg
                 )
             }
-            if (!calc.preset.fareVatInclusive) {
+            if (!calc.preset.fareVatInclusive && calc.preset.govtTaxPct > 0.0) {
                 DashedDivider()
                 ReceiptRow(
                     label = if (isPathaoHint) "Subtotal (उप योगफल)" else "Subtotal",
@@ -841,7 +1075,7 @@ fun ReceiptBreakdownCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Section 2: Deductions / I Paid
+            // Section 2: Deductions / Earning Breakdown
             Text(
                 text = if (calc.preset.fareVatInclusive) "I PAID (DEDUCTIONS)" else {
                     if (isPathaoHint) "DRIVER EARNING · कमाई विवरण" else "EARNING BREAKDOWN"
@@ -865,11 +1099,13 @@ fun ReceiptBreakdownCard(
                 }
             }
 
-            ReceiptRow(
-                label = "${calc.appType.displayName} Service Fee (${FormatUtils.formatPct(calc.preset.commissionPct)})",
-                value = if (calc.serviceFee > 0.0) "- ${money(calc.serviceFee)}" else money(0.0),
-                valueColor = if (calc.serviceFee > 0.0) deductionFg else positiveFg
-            )
+            if (calc.serviceFee > 0.0 || calc.preset.commissionPct > 0.0 || calc.appType == AppType.PATHAO) {
+                ReceiptRow(
+                    label = "${calc.appType.displayName} Service Fee (${FormatUtils.formatPct(calc.preset.commissionPct)})",
+                    value = if (calc.serviceFee > 0.0) "- ${money(calc.serviceFee)}" else money(0.0),
+                    valueColor = if (calc.serviceFee > 0.0) deductionFg else positiveFg
+                )
+            }
 
             if (calc.serviceVat > 0.0 || calc.preset.serviceVatPct > 0.0) {
                 ReceiptRow(
@@ -887,16 +1123,18 @@ fun ReceiptBreakdownCard(
                 )
             }
 
-            ReceiptRow(
-                label = "Govt TDS (${FormatUtils.formatPct(calc.preset.tdsPct)})",
-                subLabel = if (!calc.preset.fareVatInclusive) {
-                    "${FormatUtils.formatPct(calc.preset.tdsPct)} of ${money(calc.subtotal)}"
-                } else null,
-                value = if (calc.tds > 0.0) "- ${money(calc.tds)}" else money(0.0),
-                valueColor = if (calc.tds > 0.0) deductionFg else MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (calc.tds > 0.0 || calc.preset.tdsPct > 0.0) {
+                ReceiptRow(
+                    label = "Govt TDS (${FormatUtils.formatPct(calc.preset.tdsPct)})",
+                    subLabel = if (!calc.preset.fareVatInclusive) {
+                        "${FormatUtils.formatPct(calc.preset.tdsPct)} of ${money(calc.subtotal)}"
+                    } else null,
+                    value = if (calc.tds > 0.0) "- ${money(calc.tds)}" else money(0.0),
+                    valueColor = if (calc.tds > 0.0) deductionFg else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-            if (calc.preset.fareVatInclusive) {
+            if (calc.preset.fareVatInclusive && calc.totalDeductions > 0.0) {
                 DashedDivider()
                 ReceiptRow(
                     label = "Total paid",
@@ -914,7 +1152,6 @@ fun ReceiptBreakdownCard(
                 isBold = true
             )
 
-            // Cash settlement banner (mirrors Pathao's bottom alert strip)
             if (calc.dueToApp > 0.0) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(

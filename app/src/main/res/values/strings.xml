@@ -5,7 +5,7 @@
     <string name="nav_ledger">Ledger</string>
     <string name="nav_rates">Rates</string>
     <string name="sign_in_title">Track Every Rupee\nAcross Every Ride</string>
-    <string name="sign_in_subtitle">Instant Pathao, inDrive, Uber &amp; HoMuch earnings, tax, VAT, TDS breakdowns, and expense tracking synced to your Google account.</string>
+    <string name="sign_in_subtitle">Instant Pathao, inDrive, Uber &amp; HowMuch earnings, tax, VAT, TDS breakdowns, and expense tracking synced to your Google account.</string>
     <string name="sign_in_google_button">Sign in with Google</string>
     <string name="sign_out_button">Sign out</string>
     <string name="currency_npr">NPR</string>
@@ -16,4 +16,11 @@
     <string name="cd_edit_item">Edit entry</string>
     <string name="cd_close_dialog">Close</string>
     <string name="cd_receipt_icon">Receipt breakdown</string>
+    <string name="backup_now_button">Backup Now</string>
+    <string name="backup_short_button">Backup</string>
+    <string name="backup_backing_up">Backing up…</string>
+    <string name="cd_cloud_backup_status">Cloud backup status</string>
+    <string name="cd_toggle_theme">Toggle light or dark theme</string>
+    <string name="download_pdf_button">Download PDF Report</string>
+    <string name="generating_pdf">Generating PDF…</string>
 </resources>

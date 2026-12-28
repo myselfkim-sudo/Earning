@@ -22,9 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,16 +53,23 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AppRateSettings
 import com.example.model.AppType
+import com.example.model.BackupUiState
 import com.example.model.RatePreset
+import com.example.ui.components.CloudBackupCard
 import com.example.ui.components.PlatformBadge
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ThemeMode
 
 @Composable
 fun RatesScreen(
     settings: AppRateSettings,
+    backupState: BackupUiState,
+    themeMode: ThemeMode,
     userName: String?,
     userEmail: String?,
     isBusy: Boolean,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onBackupNow: () -> Unit,
     onSavePreset: (AppType, RatePreset) -> Unit,
     onToggleNepaliHints: (Boolean) -> Unit,
     onResetAll: () -> Unit,
@@ -145,6 +157,84 @@ fun RatesScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.sign_out_button))
+                        }
+                    }
+                }
+            }
+
+            // Cloud Backup card
+            item {
+                CloudBackupCard(
+                    backupState = backupState,
+                    userEmail = userEmail,
+                    onBackupNow = onBackupNow
+                )
+            }
+
+            // Appearance (Auto / Light / Dark) card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Appearance",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Choose light, dark, or match your phone setting",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemeMode.entries.forEach { mode ->
+                                val selected = themeMode == mode
+                                val modeIcon = when (mode) {
+                                    ThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
+                                    ThemeMode.LIGHT -> Icons.Filled.LightMode
+                                    ThemeMode.DARK -> Icons.Filled.DarkMode
+                                }
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onThemeModeChange(mode) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = modeIcon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = mode.label,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("theme_chip_${mode.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
@@ -248,8 +338,18 @@ private fun AppRateCard(
                         text = appType.displayName,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
+                    val allZero = preset.commissionPct == 0.0 &&
+                        preset.serviceVatPct == 0.0 &&
+                        preset.govtTaxPct == 0.0 &&
+                        preset.tdsPct == 0.0 &&
+                        preset.insuranceFee == 0.0
                     Text(
-                        text = if (inclusive) "Inclusive Fare VAT (inDrive style)" else "Exclusive Govt Tax (Pathao style)",
+                        text = when {
+                            allZero -> "100% earned (no fees or tax)"
+                            inclusive -> "Inclusive Fare VAT (inDrive style)"
+                            appType == AppType.PATHAO -> "Passenger Paid reverse tax (Pathao style)"
+                            else -> "Exclusive Govt Tax"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

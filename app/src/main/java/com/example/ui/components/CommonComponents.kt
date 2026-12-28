@@ -18,6 +18,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Fastfood
 import androidx.compose.material.icons.filled.LocalCarWash
@@ -27,10 +31,13 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OilBarrel
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,12 +46,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.AppType
+import com.example.model.BackupUiState
+import com.example.model.CloudBackupPhase
 import com.example.model.ExpenseCategory
 import com.example.model.FormatUtils
 import com.example.ui.theme.LocalRideLedgerExtras
@@ -300,6 +312,216 @@ fun EmptyStateCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun backupStatusVisuals(state: BackupUiState): Triple<ImageVector, Color, Color> {
+    val extras = LocalRideLedgerExtras.current
+    return when (state.phase) {
+        CloudBackupPhase.SYNCED -> Triple(Icons.Filled.CloudDone, extras.positiveFg, MaterialTheme.colorScheme.primaryContainer)
+        CloudBackupPhase.SYNCING -> Triple(Icons.Filled.CloudSync, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
+        CloudBackupPhase.PENDING -> Triple(Icons.Filled.CloudUpload, extras.settlementFg, extras.settlementBg)
+        CloudBackupPhase.ERROR -> Triple(Icons.Filled.CloudOff, extras.deductionFg, extras.deductionBg)
+    }
+}
+
+@Composable
+fun CloudBackupCard(
+    backupState: BackupUiState,
+    userEmail: String?,
+    onBackupNow: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (icon, fgColor, bgColor) = backupStatusVisuals(backupState)
+    val headline = when (backupState.phase) {
+        CloudBackupPhase.SYNCED -> "Auto-Backup On · Synced"
+        CloudBackupPhase.SYNCING -> if (backupState.isManualBackingUp) "Backing up to cloud…" else "Syncing with cloud…"
+        CloudBackupPhase.PENDING -> "Pending Cloud Upload"
+        CloudBackupPhase.ERROR -> "Cloud Backup Offline"
+    }
+    val detail = buildString {
+        append("${backupState.tripCount} trips · ${backupState.expenseCount} expenses")
+        backupState.lastSyncedMillis?.let { millis ->
+            append(" · Last: ${FormatUtils.formatDateTime(millis)}")
+        }
+    }
+    val hint = when (backupState.phase) {
+        CloudBackupPhase.ERROR -> backupState.errorMessage
+            ?: "Your entries stay safe on this phone and will auto-backup when online."
+        else -> "Every trip & expense saves automatically to ${userEmail ?: "your Google account"}."
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(bgColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (backupState.isManualBackingUp) {
+                        CircularProgressIndicator(
+                            color = fgColor,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = stringResource(R.string.cd_cloud_backup_status),
+                            tint = fgColor,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = headline,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (backupState.phase == CloudBackupPhase.ERROR) fgColor else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Button(
+                onClick = onBackupNow,
+                enabled = !backupState.isManualBackingUp,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("backup_now_button")
+            ) {
+                if (backupState.isManualBackingUp) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.backup_backing_up))
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.CloudUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.backup_now_button))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CloudBackupStrip(
+    backupState: BackupUiState,
+    onBackupNow: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (icon, fgColor, bgColor) = backupStatusVisuals(backupState)
+    val label = when (backupState.phase) {
+        CloudBackupPhase.SYNCED -> "Auto-backed up"
+        CloudBackupPhase.SYNCING -> if (backupState.isManualBackingUp) "Backing up…" else "Syncing…"
+        CloudBackupPhase.PENDING -> "Pending upload"
+        CloudBackupPhase.ERROR -> "Offline · Will auto-sync"
+    }
+    val subLabel = backupState.lastSyncedMillis?.let {
+        "Synced ${FormatUtils.formatDateTime(it)}"
+    } ?: "Tap Backup to verify cloud save"
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(bgColor),
+                contentAlignment = Alignment.Center
+            ) {
+                if (backupState.isManualBackingUp) {
+                    CircularProgressIndicator(
+                        color = fgColor,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = stringResource(R.string.cd_cloud_backup_status),
+                        tint = fgColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(
+                onClick = onBackupNow,
+                enabled = !backupState.isManualBackingUp,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("ledger_backup_button")
+            ) {
+                Text(
+                    text = if (backupState.isManualBackingUp) "Syncing" else stringResource(R.string.backup_short_button),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
         }
     }
 }

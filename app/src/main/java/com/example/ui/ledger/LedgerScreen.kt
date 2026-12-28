@@ -1,5 +1,7 @@
 package com.example.ui.ledger
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -38,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,19 +52,25 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.BackupUiState
 import com.example.model.DateFilter
 import com.example.model.ExpenseRecord
 import com.example.model.FormatUtils
 import com.example.model.RatePreset
 import com.example.model.TripCalculation
 import com.example.model.TripRecord
+import com.example.pdf.PdfReportGenerator
+import kotlinx.coroutines.launch
 import com.example.ui.calculator.ReceiptBreakdownCard
+import com.example.ui.components.CloudBackupStrip
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricMiniStat
 import com.example.ui.components.PlatformBadge
@@ -84,15 +96,46 @@ private sealed class ActivityEntry(val key: String, val timestamp: Long) {
 @Composable
 fun LedgerScreen(
     summary: LedgerSummary,
+    backupState: BackupUiState,
     nepaliHints: Boolean,
+    driverName: String?,
+    driverEmail: String?,
     onFilterChange: (DateFilter) -> Unit,
+    onBackupNow: () -> Unit,
     onDeleteTrip: (String) -> Unit,
     onDeleteExpense: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extras = LocalRideLedgerExtras.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var activityFilter by remember { mutableStateOf(ActivityFilter.ALL) }
     var selectedTrip by remember { mutableStateOf<TripRecord?>(null) }
+    var isExportingPdf by remember { mutableStateOf(false) }
+
+    val pdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            isExportingPdf = true
+            scope.launch {
+                val result = PdfReportGenerator.writeReportToUri(
+                    context = context,
+                    uri = uri,
+                    summary = summary,
+                    driverName = driverName,
+                    driverEmail = driverEmail
+                )
+                isExportingPdf = false
+                result.onSuccess {
+                    onShowMessage("PDF report saved (${summary.filter.label})")
+                }.onFailure { err ->
+                    onShowMessage(err.localizedMessage ?: "Could not save PDF report.")
+                }
+            }
+        }
+    }
 
     val entries = remember(summary, activityFilter) {
         val list = buildList {
@@ -134,6 +177,14 @@ fun LedgerScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            // Cloud backup status strip with quick Backup button
+            item {
+                CloudBackupStrip(
+                    backupState = backupState,
+                    onBackupNow = onBackupNow
+                )
             }
 
             // Date filter row
@@ -217,6 +268,39 @@ fun LedgerScreen(
                             LedgerHeroMetric("Expenses", FormatUtils.formatAmount(summary.totalExpenses), Color(0xFFFECACA))
                             LedgerHeroMetric("Due to Apps", FormatUtils.formatAmount(summary.totalDueToApp), Color(0xFFFDE68A))
                         }
+                    }
+                }
+            }
+
+            // Export PDF Statement button
+            item {
+                Button(
+                    onClick = {
+                        pdfLauncher.launch(PdfReportGenerator.suggestFileName(summary.filter))
+                    },
+                    enabled = !isExportingPdf,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("download_pdf_button")
+                ) {
+                    if (isExportingPdf) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.generating_pdf))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.PictureAsPdf,
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("${stringResource(R.string.download_pdf_button)} (${summary.filter.label})")
                     }
                 }
             }

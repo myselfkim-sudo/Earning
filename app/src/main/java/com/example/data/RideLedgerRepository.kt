@@ -2,11 +2,13 @@ package com.example.data
 
 import com.example.model.AppRateSettings
 import com.example.model.AppType
+import com.example.model.BackupSummary
 import com.example.model.ExpenseAppScope
 import com.example.model.ExpenseCategory
 import com.example.model.ExpenseRecord
 import com.example.model.PaymentMethod
 import com.example.model.RatePreset
+import com.example.model.SyncSnapshot
 import com.example.model.TripCalculation
 import com.example.model.TripRecord
 import com.google.firebase.Firebase
@@ -17,15 +19,19 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 class RideLedgerRepository(
     private val db: FirebaseFirestore,
@@ -49,17 +55,21 @@ class RideLedgerRepository(
     private fun ratesDocument(uid: String) =
         db.collection("users").document(uid).collection("settings").document(RATES_DOC_ID)
 
-    fun observeTrips(userId: String): Flow<List<TripRecord>> = flow {
+    fun observeTripsWithSync(userId: String): Flow<SyncSnapshot<TripRecord>> = flow {
         requireUserId(userId)
         val path = "users/$userId/trips"
         emitAll(
             tripsCollection(userId)
                 .orderBy("occurredAtMillis", Query.Direction.DESCENDING)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        TripRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    SyncSnapshot(
+                        items = snapshot.toObjects(
+                            TripRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        hasPendingWrites = snapshot.metadata.hasPendingWrites(),
+                        isFromCache = snapshot.metadata.isFromCache
                     )
                 }
                 .catch { error ->
@@ -76,17 +86,24 @@ class RideLedgerRepository(
         )
     }
 
-    fun observeExpenses(userId: String): Flow<List<ExpenseRecord>> = flow {
+    fun observeTrips(userId: String): Flow<List<TripRecord>> =
+        observeTripsWithSync(userId).map { it.items }
+
+    fun observeExpensesWithSync(userId: String): Flow<SyncSnapshot<ExpenseRecord>> = flow {
         requireUserId(userId)
         val path = "users/$userId/expenses"
         emitAll(
             expensesCollection(userId)
                 .orderBy("occurredAtMillis", Query.Direction.DESCENDING)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        ExpenseRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    SyncSnapshot(
+                        items = snapshot.toObjects(
+                            ExpenseRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ),
+                        hasPendingWrites = snapshot.metadata.hasPendingWrites(),
+                        isFromCache = snapshot.metadata.isFromCache
                     )
                 }
                 .catch { error ->
@@ -102,6 +119,9 @@ class RideLedgerRepository(
                 }
         )
     }
+
+    fun observeExpenses(userId: String): Flow<List<ExpenseRecord>> =
+        observeExpensesWithSync(userId).map { it.items }
 
     fun observeRateSettings(userId: String): Flow<AppRateSettings> = flow {
         requireUserId(userId)
@@ -324,8 +344,47 @@ class RideLedgerRepository(
         return saveRateSettings(userId, defaults)
     }
 
+    suspend fun syncBackupNow(userId: String): Result<BackupSummary> {
+        val docPath = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            withTimeout(BACKUP_TIMEOUT_MILLIS) {
+                db.waitForPendingWrites().await()
+                val tripsSnap = tripsCollection(uid).get(Source.SERVER).await()
+                val expensesSnap = expensesCollection(uid).get(Source.SERVER).await()
+                ratesDocument(uid).get(Source.SERVER).await()
+                Result.success(
+                    BackupSummary(
+                        tripCount = tripsSnap.size(),
+                        expenseCount = expensesSnap.size(),
+                        backedUpAtMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(
+                IllegalStateException("Could not reach cloud. Your entries stay safe and will auto-backup when online.")
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docPath)
+            val isUnavailable = generateSequence<Throwable>(e) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()?.code == FirebaseFirestoreException.Code.UNAVAILABLE
+            if (isUnavailable) {
+                Result.failure(
+                    IllegalStateException("No internet connection. Changes will auto-backup once you're online.")
+                )
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
     companion object {
         const val RATES_DOC_ID = "rates"
+        private const val BACKUP_TIMEOUT_MILLIS = 15_000L
         private const val MIN_EPOCH_MILLIS = 946_684_800_000L
         private const val MAX_EPOCH_MILLIS = 4_102_444_800_000L
 

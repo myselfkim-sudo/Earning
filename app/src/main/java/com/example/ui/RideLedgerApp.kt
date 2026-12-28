@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Calculate
@@ -60,11 +64,13 @@ import com.example.ui.calculator.CalculatorScreen
 import com.example.ui.expenses.ExpensesScreen
 import com.example.ui.ledger.LedgerScreen
 import com.example.ui.rates.RatesScreen
+import com.example.ui.theme.ThemeMode
 import com.example.viewmodel.RideLedgerViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 private enum class AppTab(
     val labelRes: Int,
@@ -79,7 +85,11 @@ private enum class AppTab(
 }
 
 @Composable
-fun AppContent() {
+fun AppContent(
+    themeMode: ThemeMode,
+    isDarkTheme: Boolean,
+    onThemeModeChange: (ThemeMode) -> Unit
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -101,7 +111,10 @@ fun AppContent() {
             AuthenticatedShell(
                 currentUserId = uid,
                 userName = user.displayName,
-                userEmail = user.email
+                userEmail = user.email,
+                themeMode = themeMode,
+                isDarkTheme = isDarkTheme,
+                onThemeModeChange = onThemeModeChange
             )
         }
     }
@@ -111,7 +124,10 @@ fun AppContent() {
 private fun AuthenticatedShell(
     currentUserId: String,
     userName: String?,
-    userEmail: String?
+    userEmail: String?,
+    themeMode: ThemeMode,
+    isDarkTheme: Boolean,
+    onThemeModeChange: (ThemeMode) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -136,6 +152,7 @@ private fun AuthenticatedShell(
     val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
     val ledgerSummary by viewModel.ledgerSummary.collectAsStateWithLifecycle()
     val rateSettings by viewModel.rateSettingsState.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupState.collectAsStateWithLifecycle()
     val dateFilter by viewModel.dateFilter.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
@@ -152,6 +169,9 @@ private fun AuthenticatedShell(
         currentTab = AppTab.CALC
     }
 
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -163,7 +183,7 @@ private fun AuthenticatedShell(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .windowInsetsPadding(WindowInsets.systemBars)
             ) {
                 NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                     AppTab.entries.forEach { tab ->
@@ -190,7 +210,7 @@ private fun AuthenticatedShell(
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).imePadding()
                 ) { padding ->
                     ScreenContent(
                         tab = currentTab,
@@ -200,10 +220,15 @@ private fun AuthenticatedShell(
                         expensesState = expensesState,
                         ledgerSummary = ledgerSummary,
                         rateSettings = rateSettings,
+                        backupState = backupState,
                         dateFilter = dateFilter,
                         isBusy = isBusy,
+                        themeMode = themeMode,
+                        isDarkTheme = isDarkTheme,
                         userName = userName,
                         userEmail = userEmail,
+                        onThemeModeChange = onThemeModeChange,
+                        onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                         onSignOut = {
                             signOut(credentialManager, scope)
                         },
@@ -215,28 +240,30 @@ private fun AuthenticatedShell(
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = WindowInsets.systemBars,
                 bottomBar = {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        AppTab.entries.forEach { tab ->
-                            val selected = tab == currentTab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentTab = tab },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
-                                    )
-                                },
-                                label = { Text(stringResource(tab.labelRes)) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                ),
-                                modifier = Modifier.testTag(tab.testTag)
-                            )
+                    if (!isImeVisible) {
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            AppTab.entries.forEach { tab ->
+                                val selected = tab == currentTab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(tab.labelRes)) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
                         }
                     }
                 }
@@ -249,14 +276,19 @@ private fun AuthenticatedShell(
                     expensesState = expensesState,
                     ledgerSummary = ledgerSummary,
                     rateSettings = rateSettings,
+                    backupState = backupState,
                     dateFilter = dateFilter,
                     isBusy = isBusy,
+                    themeMode = themeMode,
+                    isDarkTheme = isDarkTheme,
                     userName = userName,
                     userEmail = userEmail,
+                    onThemeModeChange = onThemeModeChange,
+                    onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                     onSignOut = {
                         signOut(credentialManager, scope)
                     },
-                    modifier = Modifier.padding(padding)
+                    modifier = Modifier.padding(padding).imePadding()
                 )
             }
         }
@@ -272,10 +304,15 @@ private fun ScreenContent(
     expensesState: com.example.model.UiState<List<com.example.model.ExpenseRecord>>,
     ledgerSummary: com.example.viewmodel.LedgerSummary,
     rateSettings: com.example.model.AppRateSettings,
+    backupState: com.example.model.BackupUiState,
     dateFilter: com.example.model.DateFilter,
     isBusy: Boolean,
+    themeMode: ThemeMode,
+    isDarkTheme: Boolean,
     userName: String?,
     userEmail: String?,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onShowMessage: (String) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -284,12 +321,17 @@ private fun ScreenContent(
             state = calcState,
             calculation = calculation,
             nepaliHints = rateSettings.nepaliHints,
+            isDarkTheme = isDarkTheme,
+            onQuickToggleTheme = {
+                onThemeModeChange(if (isDarkTheme) ThemeMode.LIGHT else ThemeMode.DARK)
+            },
             onSelectApp = viewModel::selectApp,
             onFareChange = viewModel::updateFare,
             onBonusChange = viewModel::updateBonus,
             onInsuranceChange = viewModel::updateInsurance,
             onTripRefChange = viewModel::updateTripRef,
             onPaymentMethodChange = viewModel::updatePaymentMethod,
+            onToggleInputMode = viewModel::setUsePassengerPaidInput,
             onToggleRateEditor = viewModel::toggleRateEditor,
             onUpdatePreset = viewModel::updateInlinePreset,
             onClearOverride = viewModel::clearInlineOverride,
@@ -309,17 +351,26 @@ private fun ScreenContent(
         )
         AppTab.LEDGER -> LedgerScreen(
             summary = ledgerSummary,
+            backupState = backupState,
             nepaliHints = rateSettings.nepaliHints,
+            driverName = userName,
+            driverEmail = userEmail,
             onFilterChange = viewModel::setDateFilter,
+            onBackupNow = viewModel::backupNow,
             onDeleteTrip = viewModel::deleteTrip,
             onDeleteExpense = viewModel::deleteExpense,
+            onShowMessage = onShowMessage,
             modifier = modifier
         )
         AppTab.RATES -> RatesScreen(
             settings = rateSettings,
+            backupState = backupState,
+            themeMode = themeMode,
             userName = userName,
             userEmail = userEmail,
             isBusy = isBusy,
+            onThemeModeChange = onThemeModeChange,
+            onBackupNow = viewModel::backupNow,
             onSavePreset = viewModel::saveRatePreset,
             onToggleNepaliHints = viewModel::toggleNepaliHints,
             onResetAll = viewModel::resetAllRatesToDefault,

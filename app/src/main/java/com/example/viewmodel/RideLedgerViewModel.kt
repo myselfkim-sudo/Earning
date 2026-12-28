@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.RideLedgerRepository
 import com.example.model.AppRateSettings
 import com.example.model.AppType
+import com.example.model.BackupUiState
+import com.example.model.CloudBackupPhase
 import com.example.model.DateFilter
 import com.example.model.EarningsCalculator
 import com.example.model.ExpenseAppScope
@@ -14,6 +16,7 @@ import com.example.model.ExpenseRecord
 import com.example.model.FormatUtils
 import com.example.model.PaymentMethod
 import com.example.model.RatePreset
+import com.example.model.SyncSnapshot
 import com.example.model.TripCalculation
 import com.example.model.TripRecord
 import com.example.model.UiState
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -40,6 +44,7 @@ data class CalculatorState(
     val insuranceInput: String = "2.00",
     val tripRefInput: String = "",
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
+    val usePassengerPaidInput: Boolean = true,
     val overridePreset: RatePreset? = null,
     val showRateEditor: Boolean = false,
     val isSaving: Boolean = false
@@ -84,26 +89,45 @@ class RideLedgerViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    val tripsState: StateFlow<UiState<List<TripRecord>>> = repository.observeTrips(currentUserId)
-        .map<List<TripRecord>, UiState<List<TripRecord>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing trips", rootError)
-            emit(UiState.Error(rootError.message ?: "Failed to load trips"))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    private val _manualBackupState = MutableStateFlow(
+        Pair<Boolean, Pair<Long?, String?>>(false, null to null)
+    )
 
-    val expensesState: StateFlow<UiState<List<ExpenseRecord>>> =
-        repository.observeExpenses(currentUserId)
-            .map<List<ExpenseRecord>, UiState<List<ExpenseRecord>>> { UiState.Success(it) }
+    private val tripsSyncState: StateFlow<UiState<SyncSnapshot<TripRecord>>> =
+        repository.observeTripsWithSync(currentUserId)
+            .map<SyncSnapshot<TripRecord>, UiState<SyncSnapshot<TripRecord>>> { UiState.Success(it) }
+            .onEach { state ->
+                if (state is UiState.Success && !state.data.hasPendingWrites && !state.data.isFromCache) {
+                    _manualBackupState.update { (busy, pair) ->
+                        busy to (System.currentTimeMillis() to null)
+                    }
+                }
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing trips", rootError)
+                emit(UiState.Error(rootError.message ?: "Failed to load trips"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    private val expensesSyncState: StateFlow<UiState<SyncSnapshot<ExpenseRecord>>> =
+        repository.observeExpensesWithSync(currentUserId)
+            .map<SyncSnapshot<ExpenseRecord>, UiState<SyncSnapshot<ExpenseRecord>>> { UiState.Success(it) }
+            .onEach { state ->
+                if (state is UiState.Success && !state.data.hasPendingWrites && !state.data.isFromCache) {
+                    _manualBackupState.update { (busy, _) ->
+                        busy to (System.currentTimeMillis() to null)
+                    }
+                }
+            }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
@@ -118,6 +142,69 @@ class RideLedgerViewModel(
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                 initialValue = UiState.Loading
             )
+
+    val tripsState: StateFlow<UiState<List<TripRecord>>> = tripsSyncState
+        .map { ui ->
+            when (ui) {
+                is UiState.Loading -> UiState.Loading
+                is UiState.Success -> UiState.Success(ui.data.items)
+                is UiState.Error -> ui
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val expensesState: StateFlow<UiState<List<ExpenseRecord>>> = expensesSyncState
+        .map { ui ->
+            when (ui) {
+                is UiState.Loading -> UiState.Loading
+                is UiState.Success -> UiState.Success(ui.data.items)
+                is UiState.Error -> ui
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val backupState: StateFlow<BackupUiState> = combine(
+        tripsSyncState,
+        expensesSyncState,
+        _manualBackupState
+    ) { tripsUi, expensesUi, (isManual, meta) ->
+        val (lastSynced, manualError) = meta
+        val tripSnap = (tripsUi as? UiState.Success)?.data
+        val expSnap = (expensesUi as? UiState.Success)?.data
+        val hasError = manualError != null || tripsUi is UiState.Error || expensesUi is UiState.Error
+        val errorMsg = manualError
+            ?: (tripsUi as? UiState.Error)?.message
+            ?: (expensesUi as? UiState.Error)?.message
+        val hasPending = (tripSnap?.hasPendingWrites == true) || (expSnap?.hasPendingWrites == true)
+        val isFromCache = (tripSnap?.isFromCache == true) || (expSnap?.isFromCache == true)
+        val phase = when {
+            isManual -> CloudBackupPhase.SYNCING
+            hasError -> CloudBackupPhase.ERROR
+            tripSnap == null || expSnap == null -> CloudBackupPhase.SYNCING
+            hasPending || isFromCache -> CloudBackupPhase.PENDING
+            else -> CloudBackupPhase.SYNCED
+        }
+        BackupUiState(
+            phase = phase,
+            isManualBackingUp = isManual,
+            lastSyncedMillis = lastSynced,
+            tripCount = tripSnap?.items?.size ?: 0,
+            expenseCount = expSnap?.items?.size ?: 0,
+            errorMessage = errorMsg
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = BackupUiState()
+    )
 
     val rateSettingsState: StateFlow<AppRateSettings> =
         repository.observeRateSettings(currentUserId)
@@ -140,16 +227,26 @@ class RideLedgerViewModel(
         rateSettingsState
     ) { calc, settings ->
         val activePreset = calc.overridePreset ?: settings.presetFor(calc.selectedApp)
-        val fare = parseAmount(calc.fareInput)
+        val primaryAmount = parseAmount(calc.fareInput)
         val bonus = parseAmount(calc.bonusInput)
         val insurance = if (calc.insuranceInput.isBlank()) 0.0 else parseAmount(calc.insuranceInput)
-        EarningsCalculator.calculate(
-            appType = calc.selectedApp,
-            fareRaw = fare,
-            pickupBonusRaw = bonus,
-            insuranceFeeRaw = insurance,
-            preset = activePreset
-        )
+        if (calc.selectedApp == AppType.PATHAO && calc.usePassengerPaidInput) {
+            EarningsCalculator.calculateFromPassengerPaid(
+                appType = calc.selectedApp,
+                passengerPaidRaw = primaryAmount,
+                pickupBonusRaw = bonus,
+                insuranceFeeRaw = insurance,
+                preset = activePreset
+            )
+        } else {
+            EarningsCalculator.calculate(
+                appType = calc.selectedApp,
+                fareRaw = primaryAmount,
+                pickupBonusRaw = bonus,
+                insuranceFeeRaw = insurance,
+                preset = activePreset
+            )
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -236,10 +333,15 @@ class RideLedgerViewModel(
         _calculatorState.update {
             it.copy(
                 selectedApp = appType,
+                usePassengerPaidInput = appType == AppType.PATHAO,
                 overridePreset = null,
                 insuranceInput = if (preset.insuranceFee > 0.0) formatInput(preset.insuranceFee) else ""
             )
         }
+    }
+
+    fun setUsePassengerPaidInput(usePassengerPaid: Boolean) {
+        _calculatorState.update { it.copy(usePassengerPaidInput = usePassengerPaid) }
     }
 
     fun updateFare(value: String) {
@@ -279,11 +381,11 @@ class RideLedgerViewModel(
 
     fun loadSampleTrip() {
         val app = _calculatorState.value.selectedApp
-        val (fare, bonus, ins) = EarningsCalculator.sampleFor(app)
+        val (primaryAmount, bonus, ins) = EarningsCalculator.sampleFor(app)
         val defaultPreset = RatePreset.defaultFor(app)
         _calculatorState.update {
             it.copy(
-                fareInput = formatInput(fare),
+                fareInput = formatInput(primaryAmount),
                 bonusInput = if (bonus > 0.0) formatInput(bonus) else "",
                 insuranceInput = if (ins > 0.0) formatInput(ins) else "",
                 tripRefInput = when (app) {
@@ -293,6 +395,7 @@ class RideLedgerViewModel(
                     AppType.HOMUCH -> "HM-1042"
                 },
                 paymentMethod = PaymentMethod.CASH,
+                usePassengerPaidInput = app == AppType.PATHAO,
                 overridePreset = defaultPreset
             )
         }
@@ -439,6 +542,25 @@ class RideLedgerViewModel(
                 emitMessage("Rates reset to Nepal defaults")
             }.onFailure { err ->
                 emitMessage(err.localizedMessage ?: "Could not reset rates")
+            }
+        }
+    }
+
+    fun backupNow() {
+        if (_manualBackupState.value.first) return
+        viewModelScope.launch {
+            val prevLast = _manualBackupState.value.second.first
+            _manualBackupState.value = true to (prevLast to null)
+            val result = repository.syncBackupNow(currentUserId)
+            result.onSuccess { summary ->
+                _manualBackupState.value = false to (summary.backedUpAtMillis to null)
+                emitMessage(
+                    "Cloud backup complete · ${summary.tripCount} trips & ${summary.expenseCount} expenses synced"
+                )
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not complete cloud backup."
+                _manualBackupState.value = false to (prevLast to msg)
+                emitMessage(msg)
             }
         }
     }
