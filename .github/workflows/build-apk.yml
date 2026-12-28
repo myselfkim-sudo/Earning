@@ -28,11 +28,16 @@ jobs:
               printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json
             fi
             echo "Restored app/google-services.json from GitHub secret."
-          elif [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing! Add a GitHub Actions secret named GOOGLE_SERVICES_JSON (contents of app/google-services.json) so Google Sign-In and cloud sync work in the built APK."
-          else
-            echo "Found app/google-services.json"
           fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing! Add a GitHub Actions secret named GOOGLE_SERVICES_JSON (contents of app/google-services.json) so the APK can launch and sign in."
+            exit 1
+          fi
+          if ! grep -q '"project_info"' app/google-services.json; then
+            echo "::error::app/google-services.json is invalid (missing project_info). Check your GOOGLE_SERVICES_JSON secret."
+            exit 1
+          fi
+          echo "Verified app/google-services.json"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
