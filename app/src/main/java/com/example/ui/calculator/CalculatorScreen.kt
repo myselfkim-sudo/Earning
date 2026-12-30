@@ -85,6 +85,7 @@ import com.example.model.PaymentMethod
 import com.example.model.RatePreset
 import com.example.model.TripCalculation
 import com.example.ui.components.DashedDivider
+import com.example.ui.components.DateSelectorRow
 import com.example.ui.components.PlatformPill
 import com.example.ui.components.ReceiptRow
 import com.example.ui.components.appAccentColors
@@ -105,10 +106,12 @@ fun CalculatorScreen(
     onSelectApp: (AppType) -> Unit,
     onFareChange: (String) -> Unit,
     onBonusChange: (String) -> Unit,
+    onDiscountChange: (String) -> Unit,
+    onTipChange: (String) -> Unit,
     onInsuranceChange: (String) -> Unit,
+    onDateChange: (Long) -> Unit,
     onTripRefChange: (String) -> Unit,
     onPaymentMethodChange: (PaymentMethod) -> Unit,
-    onToggleInputMode: (Boolean) -> Unit,
     onToggleRateEditor: () -> Unit,
     onUpdatePreset: ((RatePreset) -> RatePreset) -> Unit,
     onClearOverride: () -> Unit,
@@ -126,6 +129,8 @@ fun CalculatorScreen(
 
     val fareRequester = remember { BringIntoViewRequester() }
     val bonusRequester = remember { BringIntoViewRequester() }
+    val discountRequester = remember { BringIntoViewRequester() }
+    val tipRequester = remember { BringIntoViewRequester() }
     val refRequester = remember { BringIntoViewRequester() }
 
     val isAllEarnedPreset = calculation.preset.commissionPct == 0.0 &&
@@ -136,7 +141,9 @@ fun CalculatorScreen(
         calculation.pickupBonus == 0.0 &&
         calculation.insuranceFee == 0.0
 
-    val isPathaoReverse = state.selectedApp == AppType.PATHAO && state.usePassengerPaidInput
+    val isPathaoReverse = state.selectedApp == AppType.PATHAO
+    val tripDateLabel = FormatUtils.shortFriendlyDate(state.selectedDateMillis)
+    val isNonTodayDate = !FormatUtils.isSameDay(state.selectedDateMillis, System.currentTimeMillis())
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -297,7 +304,22 @@ fun CalculatorScreen(
                                     modifier = Modifier.testTag("hero_net_earning")
                                 )
                             }
-                            if (calculation.dueToApp > 0.0) {
+                            if (calculation.appOwesDriver > 0.0) {
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = "${state.selectedApp.displayName} Pays ${FormatUtils.formatAmount(calculation.appOwesDriver)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color(0xFFA7F3D0),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            } else if (calculation.dueToApp > 0.0) {
                                 Surface(
                                     color = Color.White.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(10.dp)
@@ -359,6 +381,21 @@ fun CalculatorScreen(
                                 modifier = Modifier.testTag("hero_net_earning")
                             )
 
+                            if (calculation.tip > 0.0 || isNonTodayDate) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = buildString {
+                                        if (calculation.tip > 0.0) {
+                                            append("Includes +${FormatUtils.formatNpr(calculation.tip)} tip (0% fee)")
+                                        }
+                                        if (calculation.tip > 0.0 && isNonTodayDate) append(" · ")
+                                        if (isNonTodayDate) append("Date: $tripDateLabel")
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFA7F3D0)
+                                )
+                            }
+
                             Spacer(modifier = Modifier.height(16.dp))
 
                             Row(
@@ -377,11 +414,19 @@ fun CalculatorScreen(
                                     label = "Total Fees/Tax",
                                     value = FormatUtils.formatNpr(calculation.totalDeductions)
                                 )
-                                HeroMetric(
-                                    label = "Due to App",
-                                    value = FormatUtils.formatNpr(calculation.dueToApp),
-                                    valueColor = Color(0xFFFDE68A)
-                                )
+                                if (calculation.appOwesDriver > 0.0) {
+                                    HeroMetric(
+                                        label = "${state.selectedApp.displayName} Pays",
+                                        value = FormatUtils.formatNpr(calculation.appOwesDriver),
+                                        valueColor = Color(0xFFA7F3D0)
+                                    )
+                                } else {
+                                    HeroMetric(
+                                        label = "Due to App",
+                                        value = FormatUtils.formatNpr(calculation.dueToApp),
+                                        valueColor = Color(0xFFFDE68A)
+                                    )
+                                }
                             }
                         }
                     }
@@ -436,39 +481,6 @@ fun CalculatorScreen(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Clear")
                                 }
-                            }
-                        }
-
-                        // Pathao input mode toggle: Passenger Paid (default) vs Trip Fare
-                        if (state.selectedApp == AppType.PATHAO) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilterChip(
-                                    selected = state.usePassengerPaidInput,
-                                    onClick = { onToggleInputMode(true) },
-                                    label = { Text("Passenger Paid") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = accentBg,
-                                        selectedLabelColor = accentFg
-                                    ),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("pathao_mode_passenger_paid")
-                                )
-                                FilterChip(
-                                    selected = !state.usePassengerPaidInput,
-                                    onClick = { onToggleInputMode(false) },
-                                    label = { Text("Trip Fare") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = accentBg,
-                                        selectedLabelColor = accentFg
-                                    ),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("pathao_mode_trip_fare")
-                                )
                             }
                         }
 
@@ -636,6 +648,125 @@ fun CalculatorScreen(
                             )
                         }
 
+                        // Optional Pathao Promo Discount (reduces Customer Pays, keeps fare/tax/TDS on full bill)
+                        if (state.selectedApp == AppType.PATHAO) {
+                            OutlinedTextField(
+                                value = state.discountInput,
+                                onValueChange = onDiscountChange,
+                                label = {
+                                    Text(
+                                        if (nepaliHints) {
+                                            "Discount (छुट — optional)"
+                                        } else {
+                                            "Discount (optional)"
+                                        }
+                                    )
+                                },
+                                supportingText = {
+                                    Text(
+                                        text = "Promo discount added back to calculate full fare, tax & Pathao payout",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                },
+                                prefix = {
+                                    Text(
+                                        if (nepaliHints) "- रू " else "- NPR ",
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = extras.deductionFg
+                                    )
+                                },
+                                placeholder = { Text("0.00") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = accentFg,
+                                    focusedLabelColor = accentFg
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewRequester(discountRequester)
+                                    .onFocusEvent { focus ->
+                                        if (focus.isFocused) {
+                                            scope.launch {
+                                                delay(120)
+                                                discountRequester.bringIntoView()
+                                            }
+                                        }
+                                    }
+                                    .testTag("discount_input")
+                            )
+                        }
+
+                        // Optional Passenger Tip (added directly to driver income, never alters formula/fees)
+                        OutlinedTextField(
+                            value = state.tipInput,
+                            onValueChange = onTipChange,
+                            label = {
+                                Text(
+                                    if (state.selectedApp == AppType.PATHAO && nepaliHints) {
+                                        "Tip (टिप्स — optional)"
+                                    } else {
+                                        "Tip (optional)"
+                                    }
+                                )
+                            },
+                            supportingText = {
+                                Text(
+                                    text = "Added 100% to your earning — does not affect tax, TDS, or due to app",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            prefix = {
+                                Text(
+                                    if (state.selectedApp == AppType.PATHAO && nepaliHints) "रू " else "NPR ",
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                            },
+                            placeholder = { Text("0.00") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = extras.positiveFg,
+                                focusedLabelColor = extras.positiveFg
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(tipRequester)
+                                .onFocusEvent { focus ->
+                                    if (focus.isFocused) {
+                                        scope.launch {
+                                            delay(120)
+                                            tipRequester.bringIntoView()
+                                        }
+                                    }
+                                }
+                                .testTag("tip_input")
+                        )
+
+                        // Date selector for logging forgotten past trips
+                        DateSelectorRow(
+                            selectedMillis = state.selectedDateMillis,
+                            onDateSelected = onDateChange,
+                            testTagPrefix = "trip_date",
+                            label = "Trip Date"
+                        )
+
                         // Trip ref & payment mode
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -791,7 +922,11 @@ fun CalculatorScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Save ${state.selectedApp.displayName} Trip · ${FormatUtils.formatNpr(calculation.netEarning)}",
+                            text = if (isNonTodayDate) {
+                                "Save ${state.selectedApp.displayName} ($tripDateLabel) · ${FormatUtils.formatNpr(calculation.netEarning)}"
+                            } else {
+                                "Save ${state.selectedApp.displayName} Trip · ${FormatUtils.formatNpr(calculation.netEarning)}"
+                            },
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -1060,6 +1195,13 @@ fun ReceiptBreakdownCard(
                     value = money(calc.govtTax)
                 )
             }
+            if (calc.discount > 0.0) {
+                ReceiptRow(
+                    label = if (isPathaoHint) "Discount (छुट)" else "Discount",
+                    value = "- ${money(calc.discount)}",
+                    valueColor = deductionFg
+                )
+            }
             DashedDivider()
             ReceiptRow(
                 label = if (calc.preset.fareVatInclusive) {
@@ -1144,6 +1286,15 @@ fun ReceiptBreakdownCard(
                 )
             }
 
+            if (calc.tip > 0.0) {
+                ReceiptRow(
+                    label = if (isPathaoHint) "Passenger Tip (टिप्स)" else "Passenger Tip",
+                    subLabel = "100% yours · excluded from fees & tax",
+                    value = "+ ${money(calc.tip)}",
+                    valueColor = positiveFg
+                )
+            }
+
             DashedDivider()
             ReceiptRow(
                 label = if (isPathaoHint) "My Income (ट्रिपको कमाई)" else "My Income",
@@ -1152,7 +1303,54 @@ fun ReceiptBreakdownCard(
                 isBold = true
             )
 
-            if (calc.dueToApp > 0.0) {
+            if (calc.appOwesDriver > 0.0) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = positiveFg.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("app_will_pay_driver_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = positiveFg,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isPathaoHint) {
+                                    "Pathao will pay you (पाउने रकम)"
+                                } else {
+                                    "${calc.appType.displayName} will pay you"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = positiveFg
+                            )
+                        }
+                        Text(
+                            text = money(calc.appOwesDriver),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = positiveFg
+                        )
+                    }
+                }
+            } else if (calc.dueToApp > 0.0) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     color = settlementBg,

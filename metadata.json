@@ -1,5 +1,5 @@
 {
-  "name": "RideLedger",
+  "name": "Anil RideCalc: Fare & Earnings",
   "description": "Ride-hailing driver earnings calculator and expense tracker for Pathao, inDrive, Uber, and HowMuch with Nepal tax, VAT, and TDS breakdowns.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

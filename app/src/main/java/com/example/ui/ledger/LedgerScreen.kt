@@ -24,11 +24,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -36,8 +41,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -101,6 +109,8 @@ fun LedgerScreen(
     driverName: String?,
     driverEmail: String?,
     onFilterChange: (DateFilter) -> Unit,
+    onStepDay: (Int) -> Unit,
+    onSelectDay: (Long) -> Unit,
     onBackupNow: () -> Unit,
     onDeleteTrip: (String) -> Unit,
     onDeleteExpense: (String) -> Unit,
@@ -129,7 +139,7 @@ fun LedgerScreen(
                 )
                 isExportingPdf = false
                 result.onSuccess {
-                    onShowMessage("PDF report saved (${summary.filter.label})")
+                    onShowMessage("PDF report saved (${summary.periodLabel})")
                 }.onFailure { err ->
                     onShowMessage(err.localizedMessage ?: "Could not save PDF report.")
                 }
@@ -137,16 +147,18 @@ fun LedgerScreen(
         }
     }
 
-    val entries = remember(summary, activityFilter) {
-        val list = buildList {
-            if (activityFilter != ActivityFilter.EXPENSES) {
-                summary.filteredTrips.forEach { add(ActivityEntry.Trip(it)) }
-            }
-            if (activityFilter != ActivityFilter.TRIPS) {
-                summary.filteredExpenses.forEach { add(ActivityEntry.Expense(it)) }
-            }
+    val visibleDailyGroups = remember(summary.dailyGroups, activityFilter) {
+        summary.dailyGroups.mapNotNull { group ->
+            val items = buildList {
+                if (activityFilter != ActivityFilter.EXPENSES) {
+                    group.trips.forEach { add(ActivityEntry.Trip(it)) }
+                }
+                if (activityFilter != ActivityFilter.TRIPS) {
+                    group.expenses.forEach { add(ActivityEntry.Expense(it)) }
+                }
+            }.sortedByDescending { it.timestamp }
+            if (items.isEmpty()) null else group to items
         }
-        list.sortedByDescending { it.timestamp }
     }
 
     val maxAppNet = remember(summary.appSummaries) {
@@ -187,10 +199,13 @@ fun LedgerScreen(
                 )
             }
 
-            // Date filter row
+            // Period filter row (Today uses per-day arrow switcher below)
             item {
+                val ledgerFilters = remember {
+                    listOf(DateFilter.TODAY, DateFilter.WEEK, DateFilter.MONTH, DateFilter.ALL)
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(DateFilter.entries) { filter ->
+                    items(ledgerFilters) { filter ->
                         FilterChip(
                             selected = filter == summary.filter,
                             onClick = { onFilterChange(filter) },
@@ -202,6 +217,18 @@ fun LedgerScreen(
                             modifier = Modifier.height(48.dp)
                         )
                     }
+                }
+            }
+
+            // Per-day arrow stepper (shown on Today tab to step day-by-day)
+            if (summary.filter == DateFilter.TODAY) {
+                item {
+                    DayNavigatorBar(
+                        selectedDayMillis = summary.selectedDayMillis,
+                        onPrevDay = { onStepDay(-1) },
+                        onNextDay = { onStepDay(1) },
+                        onPickDay = onSelectDay
+                    )
                 }
             }
 
@@ -225,7 +252,7 @@ fun LedgerScreen(
                 ) {
                     Column {
                         Text(
-                            text = "Take-Home Profit (${summary.filter.label})",
+                            text = "Take-Home Profit (${summary.periodLabel})",
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White.copy(alpha = 0.85f)
                         )
@@ -276,7 +303,7 @@ fun LedgerScreen(
             item {
                 Button(
                     onClick = {
-                        pdfLauncher.launch(PdfReportGenerator.suggestFileName(summary.filter))
+                        pdfLauncher.launch(PdfReportGenerator.suggestFileName(summary))
                     },
                     enabled = !isExportingPdf,
                     shape = RoundedCornerShape(14.dp),
@@ -300,7 +327,11 @@ fun LedgerScreen(
                             modifier = Modifier.size(19.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("${stringResource(R.string.download_pdf_button)} (${summary.filter.label})")
+                        Text(
+                            text = "${stringResource(R.string.download_pdf_button)} (${summary.periodLabel})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -333,7 +364,7 @@ fun LedgerScreen(
                 }
             }
 
-            // Recent Activity Filter Header
+            // Activity Filter Header (Date-wise breakdown)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -341,10 +372,17 @@ fun LedgerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Recent Activity",
+                        text = "Daily Activity",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                    if (visibleDailyGroups.isNotEmpty()) {
+                        Text(
+                            text = "${visibleDailyGroups.size} ${if (visibleDailyGroups.size == 1) "day" else "days"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -359,26 +397,31 @@ fun LedgerScreen(
                 }
             }
 
-            if (entries.isEmpty()) {
+            if (visibleDailyGroups.isEmpty()) {
                 item {
                     EmptyStateCard(
                         icon = Icons.Filled.AccountBalanceWallet,
                         title = "No activity yet",
-                        subtitle = "Calculate and save a ride trip or log an expense to see your profit summary here."
+                        subtitle = "Calculate and save a ride trip or log an expense to see your day-by-day summary here."
                     )
                 }
             } else {
-                items(entries, key = { it.key }) { entry ->
-                    when (entry) {
-                        is ActivityEntry.Trip -> TripActivityCard(
-                            trip = entry.record,
-                            onClick = { selectedTrip = entry.record },
-                            onDelete = { onDeleteTrip(entry.record.id) }
-                        )
-                        is ActivityEntry.Expense -> ExpenseActivityCard(
-                            expense = entry.record,
-                            onDelete = { onDeleteExpense(entry.record.id) }
-                        )
+                visibleDailyGroups.forEach { (group, dayEntries) ->
+                    item(key = "day_header_${group.dayStartMillis}") {
+                        DaySummaryHeaderCard(group = group)
+                    }
+                    items(dayEntries, key = { it.key }) { entry ->
+                        when (entry) {
+                            is ActivityEntry.Trip -> TripActivityCard(
+                                trip = entry.record,
+                                onClick = { selectedTrip = entry.record },
+                                onDelete = { onDeleteTrip(entry.record.id) }
+                            )
+                            is ActivityEntry.Expense -> ExpenseActivityCard(
+                                expense = entry.record,
+                                onDelete = { onDeleteExpense(entry.record.id) }
+                            )
+                        }
                     }
                 }
             }
@@ -395,6 +438,8 @@ fun LedgerScreen(
             appType = trip.parsedAppType,
             fare = trip.fare,
             pickupBonus = trip.pickupBonus,
+            tip = trip.tip,
+            discount = trip.discount,
             insuranceFee = trip.insuranceFee,
             preset = RatePreset(
                 commissionPct = trip.commissionPct,
@@ -412,7 +457,8 @@ fun LedgerScreen(
             tds = trip.tds,
             totalDeductions = trip.totalDeductions,
             netEarning = trip.netEarning,
-            dueToApp = trip.dueToApp
+            dueToApp = trip.dueToApp,
+            appOwesDriver = trip.appOwesDriver
         )
         ModalBottomSheet(
             onDismissRequest = { selectedTrip = null },
@@ -592,7 +638,16 @@ private fun TripActivityCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Fare ${FormatUtils.formatAmount(trip.fare)} · ${FormatUtils.formatDateTime(trip.effectiveMillis)}",
+                    text = buildString {
+                        append("Fare ${FormatUtils.formatAmount(trip.fare)}")
+                        if (trip.discount > 0.0) {
+                            append(" · Disc ${FormatUtils.formatAmount(trip.discount)}")
+                        }
+                        if (trip.tip > 0.0) {
+                            append(" · Tip ${FormatUtils.formatAmount(trip.tip)}")
+                        }
+                        append(" · ${FormatUtils.formatDateTime(trip.effectiveMillis)}")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -609,7 +664,13 @@ private fun TripActivityCard(
                     ),
                     color = extras.positiveFg
                 )
-                if (trip.dueToApp > 0.0) {
+                if (trip.appOwesDriver > 0.0) {
+                    Text(
+                        text = "Pays ${FormatUtils.formatAmount(trip.appOwesDriver)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        color = extras.positiveFg
+                    )
+                } else if (trip.dueToApp > 0.0) {
                     Text(
                         text = "Due ${FormatUtils.formatAmount(trip.dueToApp)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
@@ -699,3 +760,253 @@ private fun ExpenseActivityCard(
         }
     }
 }
+
+@Composable
+private fun DaySummaryHeaderCard(
+    group: com.example.viewmodel.DailyLedgerGroup
+) {
+    val extras = LocalRideLedgerExtras.current
+    val profitColor = if (group.dayProfit >= 0.0) extras.positiveFg else extras.deductionFg
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant,
+                RoundedCornerShape(14.dp)
+            )
+            .testTag("day_header_${group.dayStartMillis}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.label,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${group.trips.size} trips · ${group.expenses.size} expenses",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "Day Profit",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = FormatUtils.formatNpr(group.dayProfit),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = profitColor
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Earn ${FormatUtils.formatAmount(group.totalEarning)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = extras.positiveFg
+                )
+                Text(
+                    text = "Exp ${FormatUtils.formatAmount(group.totalExpenses)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = extras.deductionFg
+                )
+                Text(
+                    text = "Due ${FormatUtils.formatAmount(group.totalDueToApp)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = if (group.totalDueToApp > 0.0) extras.settlementFg else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayNavigatorBar(
+    selectedDayMillis: Long,
+    onPrevDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onPickDay: (Long) -> Unit
+) {
+    var showDatePicker by remember { mutableStateOf(false) }
+    val todayStart = FormatUtils.startOfTodayMillis()
+    val isToday = FormatUtils.isSameDay(selectedDayMillis, todayStart)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+            .testTag("ledger_day_navigator")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = onPrevDay,
+                modifier = Modifier.testTag("ledger_prev_day")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Previous day",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showDatePicker = true }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CalendarToday,
+                    contentDescription = stringResource(R.string.cd_pick_date),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = FormatUtils.friendlyDayLabel(selectedDayMillis),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isToday) "Tap < for previous days" else "Tap arrows or date to jump",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onNextDay,
+                enabled = !isToday,
+                modifier = Modifier.testTag("ledger_next_day")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Next day",
+                    tint = if (isToday) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        val localCal = remember(selectedDayMillis) {
+            java.util.Calendar.getInstance().apply { timeInMillis = selectedDayMillis }
+        }
+        val initialUtcMillis = remember(selectedDayMillis) {
+            java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(
+                    localCal.get(java.util.Calendar.YEAR),
+                    localCal.get(java.util.Calendar.MONTH),
+                    localCal.get(java.util.Calendar.DAY_OF_MONTH),
+                    12, 0, 0
+                )
+            }.timeInMillis
+        }
+        val maxSelectableUtc = remember {
+            val nowLocal = java.util.Calendar.getInstance()
+            java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(
+                    nowLocal.get(java.util.Calendar.YEAR),
+                    nowLocal.get(java.util.Calendar.MONTH),
+                    nowLocal.get(java.util.Calendar.DAY_OF_MONTH),
+                    23, 59, 59
+                )
+                set(java.util.Calendar.MILLISECOND, 999)
+            }.timeInMillis
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialUtcMillis,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                    utcTimeMillis <= maxSelectableUtc
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { utcMillis ->
+                            onPickDay(FormatUtils.combineUtcDateWithCurrentTime(utcMillis))
+                        }
+                        showDatePicker = false
+                    },
+                    modifier = Modifier.testTag("ledger_date_confirm")
+                ) {
+                    Text(stringResource(R.string.action_ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+}
+
+

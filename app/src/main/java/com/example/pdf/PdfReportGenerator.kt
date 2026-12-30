@@ -52,7 +52,16 @@ object PdfReportGenerator {
     fun suggestFileName(filter: DateFilter): String {
         val period = filter.label.replace(" ", "")
         val date = fileDateFormat.format(Date())
-        return "RideLedger_${period}_$date.pdf"
+        return "AnilRideCalc_${period}_$date.pdf"
+    }
+
+    fun suggestFileName(summary: LedgerSummary): String {
+        return if (summary.filter == DateFilter.TODAY) {
+            val date = fileDateFormat.format(Date(summary.selectedDayMillis))
+            "AnilRideCalc_Day_$date.pdf"
+        } else {
+            suggestFileName(summary.filter)
+        }
     }
 
     suspend fun writeReportToUri(
@@ -93,7 +102,7 @@ object PdfReportGenerator {
         val driverLabel = listOfNotNull(
             driverName?.takeIf { it.isNotBlank() },
             driverEmail?.takeIf { it.isNotBlank() }
-        ).joinToString(" · ").ifBlank { "RideLedger Driver" }
+        ).joinToString(" · ").ifBlank { "Anil RideCalc Driver" }
 
         val pages = mutableListOf<PdfDocument.Page>()
 
@@ -104,7 +113,7 @@ object PdfReportGenerator {
             val topY = if (isFirst) {
                 drawFirstPageHeader(page.canvas, summary, driverLabel, generatedAt)
             } else {
-                drawContinuationHeader(page.canvas, summary.filter.label)
+                drawContinuationHeader(page.canvas, summary.periodLabel)
             }
             return page to topY
         }
@@ -144,6 +153,38 @@ object PdfReportGenerator {
         y = drawPlatformTable(canvas, y, summary)
         y += 18f
 
+        // Day-by-day summary when report spans multiple days
+        if (summary.dailyGroups.size > 1) {
+            ensureSpace(70f)
+            y = drawSectionTitle(canvas, y, "Daily Breakdown (${summary.dailyGroups.size} days)")
+            canvas.drawRect(MARGIN_H, y, MARGIN_H + CONTENT_WIDTH, y + 19f, Paint().apply { color = COLOR_BRAND_SOFT })
+            val dhb = y + 13f
+            canvas.drawText("DATE", MARGIN_H + 6f, dhb, bodyPaint(6.9f, COLOR_BRAND_DARK, bold = true))
+            canvas.drawText("TRIPS / EXP", MARGIN_H + 170f, dhb, bodyPaint(6.9f, COLOR_BRAND_DARK, bold = true, align = Paint.Align.RIGHT))
+            canvas.drawText("EARNED", MARGIN_H + 276f, dhb, bodyPaint(6.9f, COLOR_BRAND_DARK, bold = true, align = Paint.Align.RIGHT))
+            canvas.drawText("EXPENSES", MARGIN_H + 362f, dhb, bodyPaint(6.9f, COLOR_BRAND_DARK, bold = true, align = Paint.Align.RIGHT))
+            canvas.drawText("DUE", MARGIN_H + 438f, dhb, bodyPaint(6.9f, COLOR_BRAND_DARK, bold = true, align = Paint.Align.RIGHT))
+            canvas.drawText("DAY PROFIT", MARGIN_H + CONTENT_WIDTH - 6f, dhb, bodyPaint(6.9f, COLOR_BRAND_DARK, bold = true, align = Paint.Align.RIGHT))
+            y += 19f
+
+            summary.dailyGroups.forEachIndexed { idx, group ->
+                ensureSpace(20f)
+                if (idx % 2 == 1) {
+                    canvas.drawRect(MARGIN_H, y, MARGIN_H + CONTENT_WIDTH, y + 19f, Paint().apply { color = COLOR_ROW_ALT })
+                }
+                val db = y + 13f
+                canvas.drawText(group.label, MARGIN_H + 6f, db, bodyPaint(7.6f, COLOR_TEXT_PRIMARY, bold = true))
+                canvas.drawText("${group.trips.size} / ${group.expenses.size}", MARGIN_H + 170f, db, monoPaint(7.4f, COLOR_TEXT_SECONDARY, align = Paint.Align.RIGHT))
+                canvas.drawText(FormatUtils.formatAmount(group.totalEarning), MARGIN_H + 276f, db, monoPaint(7.5f, COLOR_POSITIVE, align = Paint.Align.RIGHT))
+                canvas.drawText(FormatUtils.formatAmount(group.totalExpenses), MARGIN_H + 362f, db, monoPaint(7.5f, COLOR_EXPENSE, align = Paint.Align.RIGHT))
+                canvas.drawText(FormatUtils.formatAmount(group.totalDueToApp), MARGIN_H + 438f, db, monoPaint(7.5f, if (group.totalDueToApp > 0) COLOR_AMBER else COLOR_TEXT_MUTED, align = Paint.Align.RIGHT))
+                canvas.drawText(FormatUtils.formatAmount(group.dayProfit), MARGIN_H + CONTENT_WIDTH - 6f, db, monoPaint(7.6f, if (group.dayProfit >= 0) COLOR_BRAND_DARK else COLOR_EXPENSE, bold = true, align = Paint.Align.RIGHT))
+                drawHorizontalLine(canvas, y + 19f, 0.5f, COLOR_BORDER)
+                y += 19f
+            }
+            y += 16f
+        }
+
         // Itemized Trips table
         ensureSpace(90f)
         y = drawSectionTitle(canvas, y, "Itemized Trips (${summary.filteredTrips.size})")
@@ -165,8 +206,13 @@ object PdfReportGenerator {
 
                 canvas.drawText(formatRowDate(trip.effectiveMillis), MARGIN_H + 6f, baseline, bodyPaint(7.3f, COLOR_TEXT_SECONDARY))
                 drawAppTag(canvas, MARGIN_H + 74f, y + 4.5f, trip.parsedAppType)
-                val refText = trip.tripRef.ifBlank { trip.parsedPaymentMethod.displayName }
-                canvas.drawText(truncate(refText, 24), MARGIN_H + 128f, baseline, textPaint)
+                val baseRef = trip.tripRef.ifBlank { trip.parsedPaymentMethod.displayName }
+                val tags = buildList {
+                    if (trip.discount > 0.0) add("-Disc ${FormatUtils.formatAmount(trip.discount)}")
+                    if (trip.tip > 0.0) add("+Tip ${FormatUtils.formatAmount(trip.tip)}")
+                }
+                val refText = if (tags.isEmpty()) baseRef else "$baseRef (${tags.joinToString(", ")})"
+                canvas.drawText(truncate(refText, 28), MARGIN_H + 128f, baseline, textPaint)
                 canvas.drawText(FormatUtils.formatAmount(trip.customerPays.takeIf { it > 0 } ?: trip.fare), MARGIN_H + 308f, baseline, monoPaint(7.6f, COLOR_TEXT_PRIMARY, align = Paint.Align.RIGHT))
                 canvas.drawText(FormatUtils.formatAmount(trip.totalDeductions), MARGIN_H + 368f, baseline, monoPaint(7.6f, COLOR_EXPENSE, align = Paint.Align.RIGHT))
                 canvas.drawText(FormatUtils.formatAmount(trip.netEarning), MARGIN_H + 448f, baseline, monoPaint(7.6f, COLOR_POSITIVE, bold = true, align = Paint.Align.RIGHT))
@@ -256,7 +302,7 @@ object PdfReportGenerator {
         canvas.drawCircle(PAGE_WIDTH - 40f, 18f, 74f, decoPaint)
         canvas.drawCircle(PAGE_WIDTH - 108f, 92f, 44f, decoPaint)
 
-        // Logo badge ("RL")
+        // Logo badge ("AR")
         val badgeRect = RectF(MARGIN_H, 24f, MARGIN_H + 44f, 68f)
         val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(48, 255, 255, 255) }
         canvas.drawRoundRect(badgeRect, 11f, 11f, badgePaint)
@@ -266,25 +312,25 @@ object PdfReportGenerator {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("RL", badgeRect.centerX(), badgeRect.centerY() + 6f, badgeText)
+        canvas.drawText("AR", badgeRect.centerX(), badgeRect.centerY() + 6f, badgeText)
 
         // Title & Subtitle
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 21f
+            textSize = 19f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("RideLedger", MARGIN_H + 56f, 44f, titlePaint)
+        canvas.drawText("Anil RideCalc", MARGIN_H + 56f, 44f, titlePaint)
 
         val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(215, 255, 255, 255)
             textSize = 10.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
-        canvas.drawText("Driver Earnings & Expense Statement", MARGIN_H + 56f, 62f, subtitlePaint)
+        canvas.drawText("Fare & Earnings Statement", MARGIN_H + 56f, 62f, subtitlePaint)
 
         // Period pill on right
-        val pillText = "Period: ${summary.filter.label}"
+        val pillText = "Period: ${summary.periodLabel}"
         val pillPaintText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 9.5f
@@ -323,7 +369,7 @@ object PdfReportGenerator {
         val paint = Paint().apply { color = COLOR_BRAND_DARK }
         canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), barH, paint)
         canvas.drawText(
-            "RideLedger · Earnings Statement ($periodLabel)",
+            "Anil RideCalc · Fare & Earnings ($periodLabel)",
             MARGIN_H,
             24f,
             bodyPaint(10f, Color.WHITE, bold = true)
@@ -631,7 +677,7 @@ object PdfReportGenerator {
 
     private fun drawFooter(canvas: Canvas, pageNumber: Int, driverEmail: String?, generatedAt: String) {
         drawHorizontalLine(canvas, FOOTER_Y - 12f, 0.5f, COLOR_BORDER)
-        val leftText = "Generated by RideLedger" + (driverEmail?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+        val leftText = "Generated by Anil RideCalc" + (driverEmail?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
         canvas.drawText(leftText, MARGIN_H, FOOTER_Y, bodyPaint(7.2f, COLOR_TEXT_MUTED))
         canvas.drawText(
             "$generatedAt   ·   Page $pageNumber",

@@ -86,6 +86,8 @@ service cloud.firestore {
              isValidPaymentMethod(data.paymentMethod) &&
              isNonNegativeNumber(data.fare, 1000000) &&
              isNonNegativeNumber(data.pickupBonus, 1000000) &&
+             (!('tip' in data) || isNonNegativeNumber(data.tip, 1000000)) &&
+             (!('discount' in data) || isNonNegativeNumber(data.discount, 1000000)) &&
              isNonNegativeNumber(data.insuranceFee, 100000) &&
              isValidRatePct(data.commissionPct) &&
              isValidRatePct(data.serviceVatPct) &&
@@ -100,6 +102,7 @@ service cloud.firestore {
              isNonNegativeNumber(data.totalDeductions, 2500000) &&
              data.netEarning is number && data.netEarning >= -1000000 && data.netEarning <= 2500000 &&
              isNonNegativeNumber(data.dueToApp, 2500000) &&
+             (!('appOwesDriver' in data) || isNonNegativeNumber(data.appOwesDriver, 2500000)) &&
              data.occurredAtMillis is int && data.occurredAtMillis >= 946684800000 && data.occurredAtMillis <= 4102444800000 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -145,10 +148,10 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'appType', 'tripRef', 'paymentMethod', 'fare', 'pickupBonus',
-                         'insuranceFee', 'commissionPct', 'serviceVatPct', 'govtTaxPct',
+                         'tip', 'discount', 'insuranceFee', 'commissionPct', 'serviceVatPct', 'govtTaxPct',
                          'tdsPct', 'fareVatInclusive', 'customerPays', 'serviceFee',
                          'serviceVat', 'govtTax', 'tds', 'totalDeductions', 'netEarning',
-                         'dueToApp', 'occurredAtMillis', 'createdAt', 'updatedAt'
+                         'dueToApp', 'appOwesDriver', 'occurredAtMillis', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTrip(incoming(), userId);
       allow update: if isOwner(userId) &&
@@ -158,10 +161,10 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'appType', 'tripRef', 'paymentMethod', 'fare', 'pickupBonus',
-                         'insuranceFee', 'commissionPct', 'serviceVatPct', 'govtTaxPct',
+                         'tip', 'discount', 'insuranceFee', 'commissionPct', 'serviceVatPct', 'govtTaxPct',
                          'tdsPct', 'fareVatInclusive', 'customerPays', 'serviceFee',
                          'serviceVat', 'govtTax', 'tds', 'totalDeductions', 'netEarning',
-                         'dueToApp', 'occurredAtMillis', 'updatedAt'
+                         'dueToApp', 'appOwesDriver', 'occurredAtMillis', 'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(tripId);
     }

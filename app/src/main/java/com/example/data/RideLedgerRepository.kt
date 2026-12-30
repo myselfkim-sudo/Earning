@@ -175,6 +175,8 @@ class RideLedgerRepository(
                 put("paymentMethod", paymentMethod.name)
                 put("fare", calc.fare.coerceIn(0.0, 1_000_000.0))
                 put("pickupBonus", calc.pickupBonus.coerceIn(0.0, 1_000_000.0))
+                if (calc.tip > 0.0) put("tip", calc.tip.coerceIn(0.0, 1_000_000.0))
+                if (calc.discount > 0.0) put("discount", calc.discount.coerceIn(0.0, 1_000_000.0))
                 put("insuranceFee", calc.insuranceFee.coerceIn(0.0, 100_000.0))
                 put("commissionPct", calc.preset.commissionPct.coerceIn(0.0, 100.0))
                 put("serviceVatPct", calc.preset.serviceVatPct.coerceIn(0.0, 100.0))
@@ -189,6 +191,7 @@ class RideLedgerRepository(
                 put("totalDeductions", calc.totalDeductions.coerceIn(0.0, 2_500_000.0))
                 put("netEarning", calc.netEarning.coerceIn(-1_000_000.0, 2_500_000.0))
                 put("dueToApp", calc.dueToApp.coerceIn(0.0, 2_500_000.0))
+                if (calc.appOwesDriver > 0.0) put("appOwesDriver", calc.appOwesDriver.coerceIn(0.0, 2_500_000.0))
                 put("occurredAtMillis", safeMillis)
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
@@ -261,7 +264,8 @@ class RideLedgerRepository(
         category: ExpenseCategory,
         amount: Double,
         appScope: ExpenseAppScope,
-        note: String
+        note: String,
+        occurredAtMillis: Long? = null
     ): Result<Unit> {
         val docPath = "users/$userId/expenses/$expenseId"
         return try {
@@ -269,13 +273,16 @@ class RideLedgerRepository(
             require(expenseId.isNotBlank()) { "Expense ID must not be blank" }
             require(amount > 0.0 && amount <= 1_000_000.0) { "Expense amount must be between 0.01 and 1,000,000" }
             val safeNote = note.trim().take(200)
-            val updates = mapOf<String, Any>(
-                "category" to category.name,
-                "amount" to amount,
-                "appType" to appScope.name,
-                "note" to safeNote,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+            val updates = buildMap<String, Any> {
+                put("category", category.name)
+                put("amount", amount)
+                put("appType", appScope.name)
+                put("note", safeNote)
+                if (occurredAtMillis != null) {
+                    put("occurredAtMillis", occurredAtMillis.coerceIn(MIN_EPOCH_MILLIS, MAX_EPOCH_MILLIS))
+                }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             expensesCollection(uid).document(expenseId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

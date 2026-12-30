@@ -134,7 +134,7 @@ fun RatesScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = userName?.takeIf { it.isNotBlank() } ?: "RideLedger Driver",
+                                text = userName?.takeIf { it.isNotBlank() } ?: "Anil RideCalc Driver",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(

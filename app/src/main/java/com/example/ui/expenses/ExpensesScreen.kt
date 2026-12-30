@@ -68,6 +68,7 @@ import com.example.model.ExpenseCategory
 import com.example.model.ExpenseRecord
 import com.example.model.FormatUtils
 import com.example.model.UiState
+import com.example.ui.components.DateSelectorRow
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.expenseCategoryIcon
 import com.example.ui.theme.LocalRideLedgerExtras
@@ -87,6 +88,7 @@ fun ExpensesScreen(
         amountRaw: String,
         appScope: ExpenseAppScope,
         note: String,
+        occurredAtMillis: Long,
         onSaved: () -> Unit
     ) -> Unit,
     onDeleteExpense: (String) -> Unit,
@@ -97,10 +99,8 @@ fun ExpensesScreen(
     var editingExpense by remember { mutableStateOf<ExpenseRecord?>(null) }
 
     val allExpenses = (expensesUiState as? UiState.Success)?.data.orEmpty()
-    val startMillis = remember(dateFilter) { FormatUtils.startOfFilterMillis(dateFilter) }
-    val filteredExpenses = remember(allExpenses, dateFilter, startMillis) {
-        if (dateFilter == DateFilter.ALL) allExpenses
-        else allExpenses.filter { it.effectiveMillis >= startMillis }
+    val filteredExpenses = remember(allExpenses, dateFilter) {
+        allExpenses.filter { FormatUtils.matchesFilter(it.effectiveMillis, dateFilter) }
     }
     val totalAmount = remember(filteredExpenses) { filteredExpenses.sumOf { it.amount } }
     val topCategory = remember(filteredExpenses) {
@@ -143,8 +143,11 @@ fun ExpensesScreen(
 
             // Period filter chips
             item {
+                val periodFilters = remember {
+                    listOf(DateFilter.TODAY, DateFilter.WEEK, DateFilter.MONTH, DateFilter.ALL)
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(DateFilter.entries) { filter ->
+                    items(periodFilters) { filter ->
                         FilterChip(
                             selected = filter == dateFilter,
                             onClick = { onFilterChange(filter) },
@@ -302,6 +305,9 @@ fun ExpensesScreen(
         var note by remember(editingExpense) {
             mutableStateOf(editingExpense?.note ?: "")
         }
+        var selectedDateMillis by remember(editingExpense) {
+            mutableStateOf(editingExpense?.effectiveMillis?.takeIf { it > 0L } ?: System.currentTimeMillis())
+        }
 
         ModalBottomSheet(
             onDismissRequest = { showSheet = false },
@@ -393,6 +399,13 @@ fun ExpensesScreen(
                     }
                 }
 
+                DateSelectorRow(
+                    selectedMillis = selectedDateMillis,
+                    onDateSelected = { selectedDateMillis = it },
+                    testTagPrefix = "expense_date",
+                    label = "Expense Date"
+                )
+
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it.take(200) },
@@ -412,7 +425,8 @@ fun ExpensesScreen(
                             category,
                             amountText,
                             scope,
-                            note
+                            note,
+                            selectedDateMillis
                         ) { showSheet = false }
                     },
                     enabled = !isBusy,

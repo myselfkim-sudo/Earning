@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -33,12 +34,23 @@ import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -525,3 +537,175 @@ fun CloudBackupStrip(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateSelectorRow(
+    selectedMillis: Long,
+    onDateSelected: (Long) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier,
+    label: String? = "Date"
+) {
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    val isToday = FormatUtils.isSameDay(selectedMillis, System.currentTimeMillis())
+    val yesterdayMillis = remember {
+        java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }.timeInMillis
+    }
+    val isYesterday = FormatUtils.isSameDay(selectedMillis, yesterdayMillis)
+    val isCustomDate = !isToday && !isYesterday
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = isToday,
+                onClick = {
+                    onDateSelected(System.currentTimeMillis())
+                },
+                label = {
+                    Text(
+                        text = stringResource(R.string.date_today),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("${testTagPrefix}_today")
+            )
+            FilterChip(
+                selected = isYesterday,
+                onClick = {
+                    val cal = java.util.Calendar.getInstance()
+                    cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+                    onDateSelected(cal.timeInMillis)
+                },
+                label = {
+                    Text(
+                        text = stringResource(R.string.date_yesterday),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("${testTagPrefix}_yesterday")
+            )
+            FilterChip(
+                selected = isCustomDate,
+                onClick = { showDatePicker = true },
+                label = {
+                    Text(
+                        text = if (isCustomDate) {
+                            FormatUtils.formatShortDate(selectedMillis)
+                        } else {
+                            stringResource(R.string.date_pick)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.CalendarToday,
+                        contentDescription = stringResource(R.string.cd_pick_date),
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("${testTagPrefix}_pick")
+            )
+        }
+    }
+
+    if (showDatePicker) {
+        val localCal = remember(selectedMillis) {
+            java.util.Calendar.getInstance().apply { timeInMillis = selectedMillis }
+        }
+        val initialUtcMillis = remember(selectedMillis) {
+            java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(
+                    localCal.get(java.util.Calendar.YEAR),
+                    localCal.get(java.util.Calendar.MONTH),
+                    localCal.get(java.util.Calendar.DAY_OF_MONTH),
+                    12, 0, 0
+                )
+            }.timeInMillis
+        }
+        val maxSelectableUtc = remember {
+            val nowLocal = java.util.Calendar.getInstance()
+            java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(
+                    nowLocal.get(java.util.Calendar.YEAR),
+                    nowLocal.get(java.util.Calendar.MONTH),
+                    nowLocal.get(java.util.Calendar.DAY_OF_MONTH),
+                    23, 59, 59
+                )
+                set(java.util.Calendar.MILLISECOND, 999)
+            }.timeInMillis
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialUtcMillis,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                    utcTimeMillis <= maxSelectableUtc
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { utcMillis ->
+                            onDateSelected(FormatUtils.combineUtcDateWithCurrentTime(utcMillis))
+                        }
+                        showDatePicker = false
+                    },
+                    modifier = Modifier.testTag("${testTagPrefix}_confirm")
+                ) {
+                    Text(stringResource(R.string.action_ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+}
+

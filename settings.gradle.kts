@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RideLedger"
+rootProject.name = "Anil RideCalc"
 
 include(":app")

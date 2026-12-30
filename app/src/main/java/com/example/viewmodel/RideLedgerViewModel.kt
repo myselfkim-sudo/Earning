@@ -41,10 +41,12 @@ data class CalculatorState(
     val selectedApp: AppType = AppType.PATHAO,
     val fareInput: String = "",
     val bonusInput: String = "",
+    val tipInput: String = "",
+    val discountInput: String = "",
     val insuranceInput: String = "2.00",
     val tripRefInput: String = "",
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
-    val usePassengerPaidInput: Boolean = true,
+    val selectedDateMillis: Long = System.currentTimeMillis(),
     val overridePreset: RatePreset? = null,
     val showRateEditor: Boolean = false,
     val isSaving: Boolean = false
@@ -56,20 +58,37 @@ data class AppSummary(
     val grossFare: Double,
     val totalDeductions: Double,
     val netEarning: Double,
-    val dueToApp: Double
+    val dueToApp: Double,
+    val appOwesDriver: Double = 0.0
+)
+
+data class DailyLedgerGroup(
+    val dayStartMillis: Long,
+    val label: String,
+    val trips: List<TripRecord>,
+    val expenses: List<ExpenseRecord>,
+    val totalEarning: Double,
+    val totalExpenses: Double,
+    val totalDueToApp: Double,
+    val totalAppOwesDriver: Double = 0.0,
+    val dayProfit: Double
 )
 
 data class LedgerSummary(
     val filter: DateFilter,
+    val selectedDayMillis: Long = FormatUtils.startOfTodayMillis(),
+    val periodLabel: String = filter.label,
     val filteredTrips: List<TripRecord>,
     val filteredExpenses: List<ExpenseRecord>,
     val totalGrossFare: Double,
     val totalDeductions: Double,
     val totalNetEarning: Double,
     val totalDueToApp: Double,
+    val totalAppOwesDriver: Double = 0.0,
     val totalExpenses: Double,
     val takeHomeProfit: Double,
-    val appSummaries: List<AppSummary>
+    val appSummaries: List<AppSummary>,
+    val dailyGroups: List<DailyLedgerGroup> = emptyList()
 )
 
 class RideLedgerViewModel(
@@ -82,6 +101,9 @@ class RideLedgerViewModel(
 
     private val _dateFilter = MutableStateFlow(DateFilter.TODAY)
     val dateFilter: StateFlow<DateFilter> = _dateFilter.asStateFlow()
+
+    private val _selectedDayMillis = MutableStateFlow(FormatUtils.startOfTodayMillis())
+    val selectedDayMillis: StateFlow<Long> = _selectedDayMillis.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -229,14 +251,18 @@ class RideLedgerViewModel(
         val activePreset = calc.overridePreset ?: settings.presetFor(calc.selectedApp)
         val primaryAmount = parseAmount(calc.fareInput)
         val bonus = parseAmount(calc.bonusInput)
+        val tip = parseAmount(calc.tipInput)
+        val discount = parseAmount(calc.discountInput)
         val insurance = if (calc.insuranceInput.isBlank()) 0.0 else parseAmount(calc.insuranceInput)
-        if (calc.selectedApp == AppType.PATHAO && calc.usePassengerPaidInput) {
+        if (calc.selectedApp == AppType.PATHAO) {
             EarningsCalculator.calculateFromPassengerPaid(
                 appType = calc.selectedApp,
                 passengerPaidRaw = primaryAmount,
                 pickupBonusRaw = bonus,
                 insuranceFeeRaw = insurance,
-                preset = activePreset
+                preset = activePreset,
+                tipRaw = tip,
+                discountRaw = discount
             )
         } else {
             EarningsCalculator.calculate(
@@ -244,7 +270,8 @@ class RideLedgerViewModel(
                 fareRaw = primaryAmount,
                 pickupBonusRaw = bonus,
                 insuranceFeeRaw = insurance,
-                preset = activePreset
+                preset = activePreset,
+                tipRaw = tip
             )
         }
     }.stateIn(
@@ -262,27 +289,32 @@ class RideLedgerViewModel(
     val ledgerSummary: StateFlow<LedgerSummary> = combine(
         tripsState,
         expensesState,
-        _dateFilter
-    ) { tripsUi, expensesUi, filter ->
+        _dateFilter,
+        _selectedDayMillis
+    ) { tripsUi, expensesUi, filter, selectedDay ->
         val allTrips = (tripsUi as? UiState.Success)?.data.orEmpty()
         val allExpenses = (expensesUi as? UiState.Success)?.data.orEmpty()
-        val startMillis = FormatUtils.startOfFilterMillis(filter)
-
-        val filteredTrips = if (filter == DateFilter.ALL) {
-            allTrips
+        val filteredTrips = if (filter == DateFilter.TODAY) {
+            allTrips.filter { FormatUtils.isSameDay(it.effectiveMillis, selectedDay) }
         } else {
-            allTrips.filter { it.effectiveMillis >= startMillis }
+            allTrips.filter { FormatUtils.matchesFilter(it.effectiveMillis, filter) }
         }
-        val filteredExpenses = if (filter == DateFilter.ALL) {
-            allExpenses
+        val filteredExpenses = if (filter == DateFilter.TODAY) {
+            allExpenses.filter { FormatUtils.isSameDay(it.effectiveMillis, selectedDay) }
         } else {
-            allExpenses.filter { it.effectiveMillis >= startMillis }
+            allExpenses.filter { FormatUtils.matchesFilter(it.effectiveMillis, filter) }
+        }
+        val periodLabel = if (filter == DateFilter.TODAY) {
+            FormatUtils.friendlyDayLabel(selectedDay)
+        } else {
+            filter.label
         }
 
         val totalGross = filteredTrips.sumOf { it.fare + it.pickupBonus }
         val totalDeductions = filteredTrips.sumOf { it.totalDeductions }
         val totalNet = filteredTrips.sumOf { it.netEarning }
         val totalDue = filteredTrips.sumOf { it.dueToApp }
+        val totalAppOwes = filteredTrips.sumOf { it.appOwesDriver }
         val totalExp = filteredExpenses.sumOf { it.amount }
 
         val summaries = AppType.entries.map { app ->
@@ -293,21 +325,49 @@ class RideLedgerViewModel(
                 grossFare = appTrips.sumOf { it.fare + it.pickupBonus },
                 totalDeductions = appTrips.sumOf { it.totalDeductions },
                 netEarning = appTrips.sumOf { it.netEarning },
-                dueToApp = appTrips.sumOf { it.dueToApp }
+                dueToApp = appTrips.sumOf { it.dueToApp },
+                appOwesDriver = appTrips.sumOf { it.appOwesDriver }
+            )
+        }
+
+        val tripsByDay = filteredTrips.groupBy { FormatUtils.startOfDayMillis(it.effectiveMillis) }
+        val expensesByDay = filteredExpenses.groupBy { FormatUtils.startOfDayMillis(it.effectiveMillis) }
+        val allDays = (tripsByDay.keys + expensesByDay.keys).sortedDescending()
+        val dailyGroups = allDays.map { dayStart ->
+            val dayTrips = tripsByDay[dayStart].orEmpty().sortedByDescending { it.effectiveMillis }
+            val dayExpenses = expensesByDay[dayStart].orEmpty().sortedByDescending { it.effectiveMillis }
+            val dayEarning = dayTrips.sumOf { it.netEarning }
+            val dayExp = dayExpenses.sumOf { it.amount }
+            val dayDue = dayTrips.sumOf { it.dueToApp }
+            val dayAppOwes = dayTrips.sumOf { it.appOwesDriver }
+            DailyLedgerGroup(
+                dayStartMillis = dayStart,
+                label = FormatUtils.friendlyDayLabel(dayStart),
+                trips = dayTrips,
+                expenses = dayExpenses,
+                totalEarning = dayEarning,
+                totalExpenses = dayExp,
+                totalDueToApp = dayDue,
+                totalAppOwesDriver = dayAppOwes,
+                dayProfit = dayEarning - dayExp
             )
         }
 
         LedgerSummary(
             filter = filter,
+            selectedDayMillis = selectedDay,
+            periodLabel = periodLabel,
             filteredTrips = filteredTrips,
             filteredExpenses = filteredExpenses,
             totalGrossFare = totalGross,
             totalDeductions = totalDeductions,
             totalNetEarning = totalNet,
             totalDueToApp = totalDue,
+            totalAppOwesDriver = totalAppOwes,
             totalExpenses = totalExp,
             takeHomeProfit = totalNet - totalExp,
-            appSummaries = summaries
+            appSummaries = summaries,
+            dailyGroups = dailyGroups
         )
     }.stateIn(
         scope = viewModelScope,
@@ -333,15 +393,10 @@ class RideLedgerViewModel(
         _calculatorState.update {
             it.copy(
                 selectedApp = appType,
-                usePassengerPaidInput = appType == AppType.PATHAO,
                 overridePreset = null,
                 insuranceInput = if (preset.insuranceFee > 0.0) formatInput(preset.insuranceFee) else ""
             )
         }
-    }
-
-    fun setUsePassengerPaidInput(usePassengerPaid: Boolean) {
-        _calculatorState.update { it.copy(usePassengerPaidInput = usePassengerPaid) }
     }
 
     fun updateFare(value: String) {
@@ -352,8 +407,20 @@ class RideLedgerViewModel(
         _calculatorState.update { it.copy(bonusInput = sanitizeDecimalInput(value)) }
     }
 
+    fun updateTip(value: String) {
+        _calculatorState.update { it.copy(tipInput = sanitizeDecimalInput(value)) }
+    }
+
+    fun updateDiscount(value: String) {
+        _calculatorState.update { it.copy(discountInput = sanitizeDecimalInput(value)) }
+    }
+
     fun updateInsurance(value: String) {
         _calculatorState.update { it.copy(insuranceInput = sanitizeDecimalInput(value)) }
+    }
+
+    fun updateTripDate(millis: Long) {
+        _calculatorState.update { it.copy(selectedDateMillis = millis) }
     }
 
     fun updateTripRef(value: String) {
@@ -395,7 +462,6 @@ class RideLedgerViewModel(
                     AppType.HOMUCH -> "HM-1042"
                 },
                 paymentMethod = PaymentMethod.CASH,
-                usePassengerPaidInput = app == AppType.PATHAO,
                 overridePreset = defaultPreset
             )
         }
@@ -408,6 +474,8 @@ class RideLedgerViewModel(
             it.copy(
                 fareInput = "",
                 bonusInput = "",
+                tipInput = "",
+                discountInput = "",
                 insuranceInput = if (preset.insuranceFee > 0.0) formatInput(preset.insuranceFee) else "",
                 tripRefInput = "",
                 overridePreset = null
@@ -417,13 +485,31 @@ class RideLedgerViewModel(
 
     fun setDateFilter(filter: DateFilter) {
         _dateFilter.value = filter
+        if (filter == DateFilter.TODAY) {
+            _selectedDayMillis.value = FormatUtils.startOfTodayMillis()
+        }
+    }
+
+    fun stepLedgerDay(deltaDays: Int) {
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = _selectedDayMillis.value
+        cal.add(java.util.Calendar.DAY_OF_YEAR, deltaDays)
+        val candidate = FormatUtils.startOfDayMillis(cal.timeInMillis)
+        val todayStart = FormatUtils.startOfTodayMillis()
+        _selectedDayMillis.value = candidate.coerceAtMost(todayStart)
+    }
+
+    fun selectLedgerDay(millis: Long) {
+        val candidate = FormatUtils.startOfDayMillis(millis)
+        val todayStart = FormatUtils.startOfTodayMillis()
+        _selectedDayMillis.value = candidate.coerceAtMost(todayStart)
     }
 
     fun saveCurrentTrip() {
         val calcState = _calculatorState.value
         val calc = currentCalculation.value
-        if (calc.fare <= 0.0 && calc.pickupBonus <= 0.0) {
-            emitMessage("Enter a fare amount before saving.")
+        if (calc.fare <= 0.0 && calc.pickupBonus <= 0.0 && calc.tip <= 0.0 && calc.discount <= 0.0) {
+            emitMessage("Enter an amount before saving.")
             return
         }
         viewModelScope.launch {
@@ -432,11 +518,13 @@ class RideLedgerViewModel(
                 userId = currentUserId,
                 calc = calc,
                 tripRef = calcState.tripRefInput,
-                paymentMethod = calcState.paymentMethod
+                paymentMethod = calcState.paymentMethod,
+                occurredAtMillis = calcState.selectedDateMillis
             )
             _calculatorState.update { it.copy(isSaving = false) }
             result.onSuccess {
-                emitMessage("Saved ${calc.appType.displayName} trip · ${FormatUtils.formatNpr(calc.netEarning)}")
+                val dateLabel = FormatUtils.shortFriendlyDate(calcState.selectedDateMillis)
+                emitMessage("Saved ${calc.appType.displayName} ($dateLabel) · ${FormatUtils.formatNpr(calc.netEarning)}")
                 resetCalculatorInputs()
             }.onFailure { err ->
                 emitMessage(err.localizedMessage ?: "Could not save trip. Try again.")
@@ -463,6 +551,7 @@ class RideLedgerViewModel(
         amountRaw: String,
         appScope: ExpenseAppScope,
         note: String,
+        occurredAtMillis: Long,
         onSaved: () -> Unit
     ) {
         val amount = parseAmount(amountRaw)
@@ -473,9 +562,24 @@ class RideLedgerViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             val result = if (editingId.isNullOrBlank()) {
-                repository.addExpense(currentUserId, category, amount, appScope, note)
+                repository.addExpense(
+                    userId = currentUserId,
+                    category = category,
+                    amount = amount,
+                    appScope = appScope,
+                    note = note,
+                    occurredAtMillis = occurredAtMillis
+                )
             } else {
-                repository.updateExpense(currentUserId, editingId, category, amount, appScope, note)
+                repository.updateExpense(
+                    userId = currentUserId,
+                    expenseId = editingId,
+                    category = category,
+                    amount = amount,
+                    appScope = appScope,
+                    note = note,
+                    occurredAtMillis = occurredAtMillis
+                )
             }
             _isBusy.value = false
             result.onSuccess {

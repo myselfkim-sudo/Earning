@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">RideLedger</string>
+    <string name="app_name">Anil RideCalc: Fare &amp; Earnings</string>
     <string name="nav_calculator">Calc</string>
     <string name="nav_expenses">Expenses</string>
     <string name="nav_ledger">Ledger</string>
@@ -10,7 +10,7 @@
     <string name="sign_out_button">Sign out</string>
     <string name="currency_npr">NPR</string>
     <string name="currency_rs">रू</string>
-    <string name="cd_app_logo">RideLedger logo</string>
+    <string name="cd_app_logo">Anil RideCalc logo</string>
     <string name="cd_auth_hero">Ride-hailing driver earnings dashboard illustration</string>
     <string name="cd_delete_item">Delete entry</string>
     <string name="cd_edit_item">Edit entry</string>
@@ -23,4 +23,10 @@
     <string name="cd_toggle_theme">Toggle light or dark theme</string>
     <string name="download_pdf_button">Download PDF Report</string>
     <string name="generating_pdf">Generating PDF…</string>
+    <string name="date_today">Today</string>
+    <string name="date_yesterday">Yesterday</string>
+    <string name="date_pick">Pick Date</string>
+    <string name="action_ok">OK</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="cd_pick_date">Choose date</string>
 </resources>

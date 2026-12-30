@@ -188,6 +188,32 @@ test("Owner can create, list, update, and delete valid trips", async () => {
       .set(validTripPayload(ALICE_UID, { createdAt: new Date(Date.now() + 60000) }))
   );
 
+  // Allow optional tip field
+  await assertSucceeds(
+    tripsRef.doc("trip_with_tip").set(validTripPayload(ALICE_UID, { tip: 50.0, netEarning: 451.79 }))
+  );
+  // Reject negative tip
+  await assertFails(
+    tripsRef.doc("trip_bad_tip").set(validTripPayload(ALICE_UID, { tip: -10.0 }))
+  );
+
+  // Allow optional discount and appOwesDriver fields (Pathao promo trip)
+  await assertSucceeds(
+    tripsRef.doc("trip_with_discount").set(
+      validTripPayload(ALICE_UID, {
+        discount: 93.75,
+        customerPays: 281.25,
+        dueToApp: 0.0,
+        appOwesDriver: 70.32,
+        netEarning: 351.57,
+      })
+    )
+  );
+  // Reject negative discount
+  await assertFails(
+    tripsRef.doc("trip_bad_discount").set(validTripPayload(ALICE_UID, { discount: -5.0 }))
+  );
+
   await assertSucceeds(tripsRef.doc("trip_1").delete());
 });
 
